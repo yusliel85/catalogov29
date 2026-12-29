@@ -9,6 +9,9 @@ const rootDir = path.resolve(__dirname, '..');
 const distDir = path.join(rootDir, 'dist');
 const androidAssetsPublicDir = path.join(rootDir, 'android', 'app', 'src', 'main', 'assets', 'public');
 const androidAssetsRootDir = path.join(rootDir, 'android', 'app', 'src', 'main', 'assets');
+const androidAssetsRootBundlesDir = path.join(androidAssetsRootDir, 'assets');
+const androidAssetsRootIndexHtml = path.join(androidAssetsRootDir, 'index.html');
+const excludedFiles = new Set(['server.cjs', 'server.cjs.map']);
 
 function copyRecursiveSync(src, dest) {
   if (!fs.existsSync(src)) return;
@@ -16,9 +19,11 @@ function copyRecursiveSync(src, dest) {
   if (stats.isDirectory()) {
     fs.mkdirSync(dest, { recursive: true });
     for (const child of fs.readdirSync(src)) {
+      if (excludedFiles.has(child)) continue;
       copyRecursiveSync(path.join(src, child), path.join(dest, child));
     }
   } else {
+    if (excludedFiles.has(path.basename(src))) return;
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
   }
@@ -29,14 +34,27 @@ if (!fs.existsSync(distDir)) {
   process.exit(1);
 }
 
-// Clean previous public assets in Android project
+// Clean previous web assets in Android project
 if (fs.existsSync(androidAssetsPublicDir)) {
   fs.rmSync(androidAssetsPublicDir, { recursive: true, force: true });
 }
 fs.mkdirSync(androidAssetsPublicDir, { recursive: true });
 
-// Copy dist/* to android/app/src/main/assets/public/ and android/app/src/main/assets/
+if (fs.existsSync(androidAssetsRootBundlesDir)) {
+  fs.rmSync(androidAssetsRootBundlesDir, { recursive: true, force: true });
+}
+if (fs.existsSync(androidAssetsRootIndexHtml)) {
+  fs.rmSync(androidAssetsRootIndexHtml, { force: true });
+}
+for (const oldFile of excludedFiles) {
+  const oldRootFile = path.join(androidAssetsRootDir, oldFile);
+  if (fs.existsSync(oldRootFile)) {
+    fs.rmSync(oldRootFile, { force: true });
+  }
+}
+
+// Copy dist/* (excluding server.cjs*) to android/app/src/main/assets/public/ and android/app/src/main/assets/
 copyRecursiveSync(distDir, androidAssetsPublicDir);
 copyRecursiveSync(distDir, androidAssetsRootDir);
 
-console.log('Successfully synced web build from dist/ to android/app/src/main/assets/public/');
+console.log('Successfully synced web build from dist/ to android/app/src/main/assets/public/ and android/app/src/main/assets/');
