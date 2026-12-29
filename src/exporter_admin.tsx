@@ -3,6 +3,7 @@ import { CatalogProject, CustomBlock } from './types';
 import { generateStandaloneCatalogHTML } from './exporter';
 import { createFullJSONBackup, extractCatalogFromHTML } from './lib/backupService';
 import { downloadFile } from './lib/downloadHelper';
+import { slugifyCatalogName } from './lib/counterService';
 import { scrollToAdminSection } from './lib/scrollUtils';
 import {
   Download,
@@ -67,15 +68,16 @@ export function ExporterAdmin({
 
   const handleExportHTML = () => {
     const html = generateStandaloneCatalogHTML(project, customBlocks);
-    downloadFile('index.html', html, 'text/html;charset=utf-8');
+    const slug = slugifyCatalogName(project.name);
+    downloadFile(`index-${slug}.html`, html, 'text/html;charset=utf-8');
     setExportedHtml(true);
     setTimeout(() => setExportedHtml(false), 3000);
   };
 
   const handleExportJSON = () => {
     const json = createFullJSONBackup(project, customBlocks);
-    const sanitizedName = (project.name || 'catalogo').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
-    downloadFile(`${sanitizedName}_backup.json`, json, 'application/json;charset=utf-8');
+    const slug = slugifyCatalogName(project.name);
+    downloadFile(`backup-${slug}.json`, json, 'application/json;charset=utf-8');
     setExportedJson(true);
     setTimeout(() => setExportedJson(false), 3000);
   };

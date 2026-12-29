@@ -1,5 +1,6 @@
 import { CatalogProject, CustomBlock } from './types';
 import { STANDALONE_CSS } from './standalone-css';
+import { getCatalogNamespace } from './lib/counterService';
 
 export function generateStandaloneCatalogHTML(
   project: CatalogProject,
@@ -12,7 +13,8 @@ export function generateStandaloneCatalogHTML(
     layoutGrid: '2x2',
     footerText: '',
     subtitle: '',
-    logoImage: ''
+    logoImage: '',
+    logoPosition: 'left'
   };
 
   const projectDataJson = JSON.stringify({
@@ -20,7 +22,6 @@ export function generateStandaloneCatalogHTML(
     customBlocks
   }).replace(/<\/script>/gi, '<\\/script>');
 
-  const primaryColor = design.primaryColor || '#8c6d58';
   const fontFamily = design.fontFamily || 'serif';
   const fontClass =
     fontFamily === 'serif' ? 'font-serif' : fontFamily === 'mono' ? 'font-mono' : 'font-sans';
@@ -30,6 +31,7 @@ export function generateStandaloneCatalogHTML(
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="fo-verify" content="a6374b0a-b4b5-480c-9127-f396cff2fa82" />
   <title>${escapeHTML(project.name)}</title>
   <script>
     (function() {
@@ -79,10 +81,48 @@ export function generateStandaloneCatalogHTML(
       var customBlocks = dataObj.customBlocks || [];
       var products = project.products || [];
       var categories = project.categories || ['TODOS'];
+      var seasons = Array.isArray(project.seasons) ? project.seasons : [];
+      var activeSeason = (typeof project.activeSeason === 'string' && project.activeSeason.trim() !== '') ? project.activeSeason.trim() : 'none';
+      var activeSeasonConfig = null;
+      if (activeSeason !== 'none') {
+        for (var _si = 0; _si < seasons.length; _si++) {
+          if (seasons[_si] && seasons[_si].id === activeSeason) {
+            activeSeasonConfig = seasons[_si];
+            break;
+          }
+        }
+      }
       var design = project.design || {};
-      var primaryColor = design.primaryColor || '#8c6d58';
+      var primaryColor = (activeSeasonConfig && activeSeasonConfig.primaryColor) ? activeSeasonConfig.primaryColor : (design.primaryColor || '#8c6d58');
       var subtitle = (design.subtitle || '').trim();
       var logoImage = (design.logoImage || '').trim();
+      var logoPosition = design.logoPosition || 'left';
+
+      // BUG 1: Normalizador de texto para ignorar acentos y mayúsculas en la búsqueda
+      function normalizeSearchText(str) {
+        if (!str) return '';
+        return String(str)
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .trim();
+      }
+
+      // Almacenamiento seguro contra restricciones de privacidad o file://
+      function safeGetStorage(key, def) {
+        try {
+          var val = localStorage.getItem(key);
+          return val !== null ? val : def;
+        } catch(e) {
+          return def;
+        }
+      }
+
+      function safeSetStorage(key, val) {
+        try {
+          localStorage.setItem(key, val);
+        } catch(e) {}
+      }
 
       var currentCategory = 'TODOS';
       var searchQuery = '';
@@ -92,17 +132,23 @@ export function generateStandaloneCatalogHTML(
       var currentGrid = '2x2';
       var isGridMenuOpen = false;
       var showOnlyFavorites = false;
-      var favorites = JSON.parse(localStorage.getItem('cat_favs_' + project.id) || '[]');
+      var onlyDiscounted = false;
+      var favorites = [];
+      try {
+        favorites = JSON.parse(safeGetStorage('cat_favs_' + project.id, '[]') || '[]');
+        if (!Array.isArray(favorites)) favorites = [];
+      } catch(e) {
+        favorites = [];
+      }
       var productViews = {};
       var selectedProduct = null;
       var currentImgIndex = 0;
       window.currentImgIndex = 0;
       var isMenuOpen = false;
       var openedFromMenu = false;
-      var isExitModalOpen = false;
 
       // AJUSTE 4: Gestión de Modo Claro / Oscuro con persistencia en localStorage
-      var currentTheme = localStorage.getItem('cat_theme_' + project.id) || localStorage.getItem('cat_theme') || 'light';
+      var currentTheme = safeGetStorage('cat_theme_' + project.id, '') || safeGetStorage('cat_theme', 'light');
       if (currentTheme === 'dark') {
         document.documentElement.classList.add('dark');
       } else {
@@ -111,8 +157,8 @@ export function generateStandaloneCatalogHTML(
 
       window.toggleTheme = function() {
         currentTheme = currentTheme === 'light' ? 'dark' : 'light';
-        localStorage.setItem('cat_theme_' + project.id, currentTheme);
-        localStorage.setItem('cat_theme', currentTheme);
+        safeSetStorage('cat_theme_' + project.id, currentTheme);
+        safeSetStorage('cat_theme', currentTheme);
         if (currentTheme === 'dark') {
           document.documentElement.classList.add('dark');
         } else {
@@ -216,7 +262,7 @@ export function generateStandaloneCatalogHTML(
         }
       ];
 
-      var GLOBAL_COUNTER_NAMESPACE = 'catalogo-madera-laser';
+      var GLOBAL_COUNTER_NAMESPACE = '${getCatalogNamespace(project.name)}';
       var ABACUS_BASE_URL = 'https://abacus.jasoncameron.dev';
       var MAX_CONCURRENCY = 6;
       var REQUEST_TIMEOUT_MS = 5000;
@@ -259,6 +305,32 @@ export function generateStandaloneCatalogHTML(
         return tryFetch();
       }
 
+      // BUG 3: El contador se queda SIEMPRE con el valor MÁS ALTO alcanzado y nunca retrocede
+      function getMaxProductViews(id) {
+        var cleanId = cleanKey(id);
+        var key = 'cat_max_views_' + encodeURIComponent(GLOBAL_COUNTER_NAMESPACE) + '_' + cleanId;
+        var stored = 0;
+        try {
+          stored = parseInt(localStorage.getItem(key), 10) || 0;
+        } catch(e) {}
+        var p = products.find(function(item) { return item.id === id; });
+        var pInitial = (p && (p.views || p.viewsCount)) || 0;
+        var mem = productViews[id] || 0;
+        return Math.max(stored, mem, pInitial);
+      }
+
+      function recordMaxProductViews(id, count) {
+        var cleanId = cleanKey(id);
+        var key = 'cat_max_views_' + encodeURIComponent(GLOBAL_COUNTER_NAMESPACE) + '_' + cleanId;
+        var currentHighest = getMaxProductViews(id);
+        var highest = Math.max(currentHighest, count || 0);
+        try {
+          localStorage.setItem(key, String(highest));
+        } catch(e) {}
+        productViews[id] = highest;
+        return highest;
+      }
+
       function fetchAllProductViewsParallel() {
         var ids = products.map(function(p) { return p.id; });
         var index = 0;
@@ -276,8 +348,8 @@ export function generateStandaloneCatalogHTML(
             })
             .then(function(data) {
               if (data && typeof data.value === 'number') {
-                productViews[id] = data.value;
-                updateViewsDOM(id, data.value);
+                var highest = recordMaxProductViews(id, data.value);
+                updateViewsDOM(id, highest);
               }
             })
             .catch(function() {})
@@ -302,12 +374,12 @@ export function generateStandaloneCatalogHTML(
       function updateFlameBadges() {
         var maxViews = 0;
         products.forEach(function(item) {
-          var v = productViews[item.id] || item.views || item.viewsCount || 0;
+          var v = getMaxProductViews(item.id);
           if (v > maxViews) maxViews = v;
         });
 
         products.forEach(function(item) {
-          var v = productViews[item.id] || item.views || item.viewsCount || 0;
+          var v = getMaxProductViews(item.id);
           var isTop = maxViews > 0 && v === maxViews;
 
           var iconEl = document.getElementById('view-icon-' + item.id);
@@ -319,16 +391,18 @@ export function generateStandaloneCatalogHTML(
 
       function incrementViews(productId) {
         var key = cleanKey(productId);
-        productViews[productId] = (productViews[productId] || 0) + 1;
-        updateViewsDOM(productId, productViews[productId]);
+        var currentHighest = getMaxProductViews(productId);
+        var expectedNew = currentHighest + 1;
+        var curVal = recordMaxProductViews(productId, expectedNew);
+        updateViewsDOM(productId, curVal);
 
         var url = ABACUS_BASE_URL + '/hit/' + encodeURIComponent(GLOBAL_COUNTER_NAMESPACE) + '/' + encodeURIComponent(key);
         fetchWithBackoff(url, 1)
           .then(function(res) { return res.ok ? res.json() : null; })
           .then(function(data) {
             if (data && typeof data.value === 'number') {
-              productViews[productId] = data.value;
-              updateViewsDOM(productId, data.value);
+              var finalVal = recordMaxProductViews(productId, data.value);
+              updateViewsDOM(productId, finalVal);
             }
           })
           .catch(function() {});
@@ -649,14 +723,24 @@ export function generateStandaloneCatalogHTML(
 
       function render() {
         var app = document.getElementById('catalog-app');
+        var term = normalizeSearchText(searchQuery);
         var filtered = products.filter(function(p) {
-          var matchSearch = !searchQuery ||
-            p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            (p.description && p.description.toLowerCase().includes(searchQuery.toLowerCase())) ||
-            (p.material && p.material.toLowerCase().includes(searchQuery.toLowerCase()));
-          var matchCat = currentCategory === 'TODOS' || p.category === currentCategory;
+          var matchSearch = !term ||
+            normalizeSearchText(p.name).indexOf(term) >= 0 ||
+            normalizeSearchText(p.category).indexOf(term) >= 0 ||
+            (p.categories && p.categories.some(function(c) { return normalizeSearchText(c).indexOf(term) >= 0; })) ||
+            normalizeSearchText(p.sku).indexOf(term) >= 0 ||
+            normalizeSearchText(p.description).indexOf(term) >= 0 ||
+            normalizeSearchText(p.material).indexOf(term) >= 0 ||
+            (p.tags && p.tags.some(function(t) { return normalizeSearchText(t).indexOf(term) >= 0; }));
           var matchFav = !showOnlyFavorites || favorites.indexOf(p.id) >= 0;
-          return matchSearch && matchCat && matchFav;
+          var saleVal = p.salePrice !== undefined && p.salePrice !== null ? p.salePrice : (p.oldPrice !== undefined && p.oldPrice !== null ? p.oldPrice : '');
+          var matchFilter = showOnlyFavorites
+            ? true
+            : (onlyDiscounted
+                ? String(saleVal).trim() !== ''
+                : (currentCategory === 'TODOS' || p.category === currentCategory));
+          return matchSearch && matchFav && matchFilter;
         });
 
         if (currentSort === 'az') {
@@ -677,8 +761,8 @@ export function generateStandaloneCatalogHTML(
           });
         } else if (currentSort === 'popular') {
           filtered.sort(function(a, b) {
-            var countA = productViews[a.id] || a.views || a.viewsCount || 0;
-            var countB = productViews[b.id] || b.views || b.viewsCount || 0;
+            var countA = getMaxProductViews(a.id);
+            var countB = getMaxProductViews(b.id);
             return countB - countA;
           });
         }
@@ -688,30 +772,102 @@ export function generateStandaloneCatalogHTML(
         var hasLogo = !!logoImage;
 
         var bannerBgHtml = '';
+        var bannerPaddingClass = 'py-3.5 px-4 sm:px-6';
         if (bannerImage) {
-          var imgFilterClass = hasLogo ? 'blur-sm brightness-70 scale-105' : 'brightness-90';
-          var overlayClass = hasLogo
-            ? 'bg-black/35 backdrop-blur-[2px]'
-            : 'bg-gradient-to-r from-black/60 via-black/30 to-black/15';
-          bannerBgHtml = '<img src="' + bannerImage + '" alt="" class="absolute inset-0 w-full h-full object-cover transition-all ' + imgFilterClass + '" />' +
-            '<div class="absolute inset-0 ' + overlayClass + '"></div>';
+          if (hasLogo) {
+            bannerPaddingClass = 'py-5 sm:py-7 px-4 sm:px-6';
+            var imgFilterClass = 'blur-sm brightness-70 scale-105';
+            var overlayClass = 'bg-black/35 backdrop-blur-[2px]';
+            bannerBgHtml = '<img src="' + bannerImage + '" alt="" class="absolute inset-0 w-full h-full object-cover transition-all ' + imgFilterClass + '" />' +
+              '<div class="absolute inset-0 ' + overlayClass + '"></div>';
+          } else {
+            // MEJORA 2: Banner MÁS GRANDE y DETALLADO cuando no hay logo
+            bannerPaddingClass = 'min-h-[160px] sm:min-h-[210px] md:min-h-[250px] py-10 sm:py-14 md:py-16 px-4 sm:px-8 flex flex-col justify-center';
+            var dirOverlay = logoPosition === 'center'
+              ? 'bg-gradient-to-t from-black/80 via-black/45 to-black/30 dark:from-stone-950/85 dark:via-black/60 dark:to-black/40'
+              : (logoPosition === 'right'
+                  ? 'bg-gradient-to-l from-black/80 via-black/50 to-black/20 dark:from-stone-950/85 dark:via-black/60 dark:to-stone-950/30'
+                  : 'bg-gradient-to-r from-black/80 via-black/50 to-black/20 dark:from-stone-950/85 dark:via-black/60 dark:to-stone-950/30');
+            bannerBgHtml = '<img src="' + bannerImage + '" alt="" class="absolute inset-0 w-full h-full object-cover transition-all brightness-95 contrast-[1.03]" />' +
+              '<div class="absolute inset-0 ' + dirOverlay + '"></div>';
+          }
         }
 
         var logoHtml = '';
         if (logoImage) {
+          var seasonIcon = (activeSeasonConfig && typeof activeSeasonConfig.icon === 'string') ? activeSeasonConfig.icon.trim() : '';
+          var isBehind = !!(activeSeasonConfig && activeSeasonConfig.iconMode === 'behind' && seasonIcon);
+          var isOverlay = !!(activeSeasonConfig && activeSeasonConfig.iconMode !== 'behind' && seasonIcon);
+          var overflowCls = isBehind ? 'overflow-visible' : 'overflow-hidden';
           var logoContainerClass = bannerImage
-            ? 'w-12 h-12 sm:w-14 sm:h-14 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center bg-white/95 border-2 border-white/85 shadow-lg'
-            : 'w-11 h-11 rounded-xl overflow-hidden bg-stone-100 border border-stone-200/90 shrink-0 shadow-2xs flex items-center justify-center';
-          logoHtml = '<div class="' + logoContainerClass + '"><img src="' + logoImage + '" class="w-full h-full object-contain p-0.5" alt="" /></div>';
+            ? 'relative z-10 w-12 h-12 sm:w-14 sm:h-14 rounded-2xl ' + overflowCls + ' shrink-0 flex items-center justify-center bg-white/95 border-2 border-white/85 shadow-lg'
+            : 'relative z-10 w-11 h-11 rounded-xl ' + overflowCls + ' bg-stone-100 border border-stone-200/90 shrink-0 shadow-2xs flex items-center justify-center';
+          var imgRoundedCls = bannerImage ? 'rounded-2xl' : 'rounded-xl';
+          var isImageIcon = seasonIcon.indexOf('data:image/') === 0 || seasonIcon.indexOf('http://') === 0 || seasonIcon.indexOf('https://') === 0;
+          var iconHtml = '';
+          if (seasonIcon) {
+            if (seasonIcon.indexOf('<') === 0) {
+              iconHtml = seasonIcon;
+            } else if (isImageIcon) {
+              iconHtml = '<img src="' + escapeHtml(seasonIcon) + '" alt="" />';
+            } else {
+              iconHtml = escapeHtml(seasonIcon);
+            }
+          }
+          var innerBadge = isBehind
+            ? '<span id="season-logo-badge" class="season-logo-badge season-logo-badge--behind" aria-hidden="true">' + iconHtml + '</span>'
+            : '';
+          var outerBadge = '';
+          if (isOverlay) {
+            var offTop = (activeSeasonConfig.iconOffsetTop && String(activeSeasonConfig.iconOffsetTop).trim()) ? String(activeSeasonConfig.iconOffsetTop).trim() : '-9px';
+            var offRight = (activeSeasonConfig.iconOffsetRight && String(activeSeasonConfig.iconOffsetRight).trim()) ? String(activeSeasonConfig.iconOffsetRight).trim() : '-7px';
+            outerBadge = '<span id="season-logo-badge" class="season-logo-badge season-logo-badge--overlay" style="top: ' + escapeHtml(offTop) + '; right: ' + escapeHtml(offRight) + ';" aria-hidden="true">' + iconHtml + '</span>';
+          }
+          logoHtml = '<div class="relative shrink-0 logo-season-wrapper"><div class="' + logoContainerClass + '">' + innerBadge + '<img src="' + logoImage + '" class="relative z-10 w-full h-full object-contain p-0.5 ' + imgRoundedCls + '" alt="" /></div>' + outerBadge + '</div>';
         }
 
+        var titleClass = (bannerImage && !hasLogo)
+          ? 'text-xl sm:text-3xl md:text-4xl font-extrabold tracking-tight truncate leading-tight text-white drop-shadow-[0_3px_8px_rgba(0,0,0,0.95)]'
+          : (bannerImage
+              ? 'text-lg sm:text-2xl font-bold tracking-tight truncate leading-tight text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]'
+              : 'text-lg sm:text-2xl font-bold tracking-tight truncate leading-tight text-stone-900 dark:text-stone-100');
+
         var titleHtml = (project.name && project.name.trim())
-          ? '<h1 class="text-lg sm:text-2xl font-bold tracking-tight truncate leading-tight transition-colors ' + (bannerImage ? 'text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]' : 'text-stone-900') + '">' + escapeHtml(project.name) + '</h1>'
+          ? '<h1 class="' + titleClass + '">' + escapeHtml(project.name) + '</h1>'
           : '';
 
+        var subtitleClass = (bannerImage && !hasLogo)
+          ? 'text-sm sm:text-base md:text-lg font-medium leading-normal mt-1 sm:mt-1.5 text-stone-100/95 drop-shadow-[0_2px_5px_rgba(0,0,0,0.9)]'
+          : (bannerImage
+              ? 'text-xs sm:text-sm truncate leading-normal mt-0.5 text-stone-100/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]'
+              : 'text-xs sm:text-sm truncate leading-normal mt-0.5 text-stone-600 dark:text-stone-300 font-medium');
+
         var subtitleHtml = (subtitle && subtitle.trim())
-          ? '<p class="text-xs sm:text-sm truncate leading-normal mt-0.5 transition-colors ' + (bannerImage ? 'text-stone-100/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]' : 'text-stone-600 dark:text-stone-300 font-medium') + '">' + escapeHtml(subtitle) + '</p>'
+          ? '<p class="' + subtitleClass + '">' + escapeHtml(subtitle) + '</p>'
           : '';
+
+        var foregroundOuterClass = '';
+        var brandContainerClass = '';
+        var titleContainerClass = '';
+        var actionsContainerClass = '';
+
+        if (logoPosition === 'center') {
+          foregroundOuterClass = 'max-w-7xl mx-auto w-full relative z-10 relative flex items-center justify-center min-h-[56px]';
+          brandContainerClass = 'flex flex-col sm:flex-row items-center justify-center text-center gap-2 sm:gap-3.5 max-w-full px-16 sm:px-24 mx-auto min-w-0';
+          titleContainerClass = 'min-w-0 text-center';
+          actionsContainerClass = 'flex items-center gap-1.5 sm:gap-2 shrink-0 absolute right-0 top-1/2 -translate-y-1/2 z-20';
+        } else if (logoPosition === 'right') {
+          foregroundOuterClass = 'max-w-7xl mx-auto w-full relative z-10 flex items-center justify-between gap-4 flex-row-reverse';
+          brandContainerClass = 'flex items-center gap-3.5 text-right justify-end flex-row-reverse min-w-0';
+          titleContainerClass = 'min-w-0 text-right';
+          actionsContainerClass = 'flex items-center gap-1.5 sm:gap-2 shrink-0';
+        } else {
+          // 'left'
+          foregroundOuterClass = 'max-w-7xl mx-auto w-full relative z-10 flex items-center justify-between gap-4';
+          brandContainerClass = 'flex items-center gap-3.5 text-left justify-start min-w-0';
+          titleContainerClass = 'min-w-0 text-left';
+          actionsContainerClass = 'flex items-center gap-1.5 sm:gap-2 shrink-0';
+        }
 
         // AJUSTE 3 y 5: Promociones invisibles si están vacías o si estamos en la vista de Productos Favoritos
         var validPromos = (customBlocks || []).filter(function(b) {
@@ -723,11 +879,17 @@ export function generateStandaloneCatalogHTML(
             var imgHtml = (promo.image && promo.image.trim())
               ? '<img src="' + promo.image + '" alt="" class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl object-contain border border-stone-100 bg-stone-50 shrink-0" />'
               : '';
-            var badgeHtml = (promo.badge && promo.badge.trim())
-              ? '<span class="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-md text-[10px] font-bold uppercase">' + escapeHtml(promo.badge) + '</span>'
+            var badgeText = promo.badge && promo.badge.trim()
+              ? (promo.badge.toLowerCase().indexOf('promo') !== -1 || promo.badge.toLowerCase().indexOf('novedad') !== -1 ? 'Servicios' : promo.badge)
               : '';
-            var titleHtml = (promo.title && promo.title.trim())
-              ? '<h3 class="font-bold text-sm sm:text-base text-stone-900 truncate">' + escapeHtml(promo.title) + '</h3>'
+            var badgeHtml = badgeText
+              ? '<span class="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-md text-[10px] font-bold uppercase">' + escapeHtml(badgeText) + '</span>'
+              : '';
+            var cardTitle = promo.title && (promo.title.toLowerCase().indexOf('promoc') !== -1 || promo.title.toLowerCase().indexOf('novedad') !== -1)
+              ? 'Servicios'
+              : (promo.title || '');
+            var titleHtml = cardTitle && cardTitle.trim()
+              ? '<h3 class="font-bold text-sm sm:text-base text-stone-900 truncate">' + escapeHtml(cardTitle) + '</h3>'
               : '';
             var contentHtml = (promo.content && promo.content.trim())
               ? '<p class="text-xs text-stone-600 line-clamp-2 leading-relaxed">' + escapeHtml(promo.content) + '</p>'
@@ -737,7 +899,7 @@ export function generateStandaloneCatalogHTML(
               ? 'w-full'
               : 'w-[85%] sm:w-[460px] md:w-[500px] shrink-0 snap-start';
 
-            return '<div onclick="openPromoDetail(\\'' + promo.id + '\\')" class="bg-white rounded-2xl p-4 border border-stone-200/70 shadow-xs flex items-center gap-4 relative overflow-hidden cursor-pointer hover:border-stone-300 hover:shadow-md transition-all active:scale-[0.99] ' + cardWidthClass + '" title="Ver detalle de la promoción">' +
+            return '<div onclick="openPromoDetail(\\'' + promo.id + '\\')" class="bg-white rounded-2xl p-4 border border-stone-200/70 shadow-xs flex items-center gap-4 relative overflow-hidden cursor-pointer hover:border-stone-300 hover:shadow-md transition-all active:scale-[0.99] ' + cardWidthClass + '" title="Ver detalle del servicio">' +
               imgHtml +
               '<div class="flex-1 min-w-0">' +
                 (badgeHtml || titleHtml ? '<div class="flex items-center gap-2 mb-1">' + badgeHtml + titleHtml + '</div>' : '') +
@@ -758,27 +920,38 @@ export function generateStandaloneCatalogHTML(
           ? '<footer class="catalog-footer w-full shrink-0 mt-auto border-t border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 pt-6 pb-12 sm:pb-8 px-4 text-center text-xs font-medium text-stone-700 dark:text-stone-300"><div class="max-w-7xl mx-auto px-2 leading-relaxed break-words whitespace-normal"><p class="leading-relaxed break-words whitespace-normal">' + escapeHtml(footerRaw.trim()) + '</p></div></footer>'
           : '';
 
+        var btnActionBgClass = bannerImage
+          ? 'bg-white/85 dark:bg-stone-900/80 hover:bg-white dark:hover:bg-stone-800 text-stone-800 dark:text-stone-200 shadow-sm border border-stone-200/50 dark:border-stone-700/60'
+          : 'text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800';
+
+        var seasonRibbonHtml = '';
+        if (activeSeasonConfig && typeof activeSeasonConfig.ribbonText === 'string' && activeSeasonConfig.ribbonText !== '') {
+          var ribbonBg = activeSeasonConfig.ribbonColor || primaryColor;
+          seasonRibbonHtml = '<div id="season-top-ribbon" class="season-ribbon" style="background-color: ' + escapeHtml(ribbonBg) + ';">' + escapeHtml(activeSeasonConfig.ribbonText) + '</div>';
+        }
+
         var html = [
           '<header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200/80 shadow-xs">',
-            '<div class="relative overflow-hidden transition-all ' + (bannerImage ? 'py-5 sm:py-7 px-4 sm:px-6' : 'py-3.5 px-4 sm:px-6') + '">',
+            seasonRibbonHtml,
+            '<div class="relative overflow-hidden transition-all ' + bannerPaddingClass + '">',
               bannerBgHtml,
-              '<div class="max-w-7xl mx-auto flex items-center justify-between gap-4 relative z-10">',
-                '<div class="flex items-center gap-3.5 min-w-0">',
+              '<div class="' + foregroundOuterClass + '">',
+                '<div class="' + brandContainerClass + '">',
                   logoHtml,
-                  '<div class="min-w-0">',
+                  '<div class="' + titleContainerClass + '">',
                     titleHtml,
                     subtitleHtml,
                   '</div>',
                 '</div>',
-                '<div class="flex items-center gap-1.5 sm:gap-2 shrink-0">',
+                '<div class="' + actionsContainerClass + '">',
                   '<!-- AJUSTE 4: Botón Modo Claro / Oscuro (Sol / Luna) al lado del menú hamburguesa -->',
-                  '<button type="button" id="btn-theme-toggle" onclick="toggleTheme()" class="p-2 rounded-xl transition-colors cursor-pointer ' + (bannerImage ? 'bg-white/85 hover:bg-white text-stone-800 shadow-sm' : 'text-stone-700 hover:bg-stone-100') + '" title="' + (currentTheme === 'dark' ? 'Modo oscuro activado (clic para cambiar a claro)' : 'Modo claro activado (clic para cambiar a oscuro)') + '" aria-label="' + (currentTheme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro') + '">',
+                  '<button type="button" id="btn-theme-toggle" onclick="toggleTheme()" class="p-2 rounded-xl transition-colors cursor-pointer ' + btnActionBgClass + '" title="' + (currentTheme === 'dark' ? 'Modo oscuro activado (clic para cambiar a claro)' : 'Modo claro activado (clic para cambiar a oscuro)') + '" aria-label="' + (currentTheme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro') + '">',
                     (currentTheme === 'dark'
                       ? '<svg class="w-6 h-6 text-amber-300 fill-amber-300/20" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
                       : '<svg class="w-6 h-6 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>'
                     ),
                   '</button>',
-                  '<button type="button" id="btn-header-menu" onclick="openMainMenu(event)" class="p-2 rounded-xl transition-colors cursor-pointer ' + (bannerImage ? 'bg-white/85 hover:bg-white text-stone-800 shadow-sm' : 'text-stone-700 hover:bg-stone-100') + '" aria-label="Abrir Menú">',
+                  '<button type="button" id="btn-header-menu" onclick="openMainMenu(event)" class="p-2 rounded-xl transition-colors cursor-pointer ' + btnActionBgClass + '" aria-label="Abrir Menú">',
                     '<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>',
                   '</button>',
                 '</div>',
@@ -839,17 +1012,28 @@ export function generateStandaloneCatalogHTML(
                     ) : '') +
                   '</div>',
                 '</div>',
-                categories.length > 0 ? (
-                  '<div class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none relative z-10" style="position: relative; z-index: 10;">' +
-                    categories.map(function(cat) {
-                      var isAct = currentCategory === cat && !showOnlyFavorites;
-                      var pillStyle = isAct
-                        ? (currentTheme === 'dark' ? 'background-color:#211F1E;color:#D49B72;border-color:#D49B72;' : 'background-color:' + primaryColor + ';')
-                        : (currentTheme === 'dark' ? 'background-color:#1C1A19;color:#827B76;border-color:#302D2B;' : '');
-                      return '<button type="button" onclick="selectCat(\\'' + escapeHtml(cat) + '\\')" class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border ' + (isAct ? 'cat-pill-active text-white shadow-xs border-transparent' : 'cat-pill-inactive bg-white text-stone-600 border-stone-200/80 hover:bg-stone-50') + '" style="' + pillStyle + '">' + escapeHtml(cat) + '</button>';
-                    }).join('') +
+                (
+                  '<div id="category-pills-row" class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none relative z-10" style="position: relative; z-index: 10;">' +
+                    (function() {
+                      function getPillStyle(active) {
+                        return active
+                          ? (activeSeasonConfig
+                              ? 'background-color:' + escapeHtml(primaryColor) + ';color:#ffffff;border-color:' + escapeHtml(primaryColor) + ';--season-primary:' + escapeHtml(primaryColor) + ';--season-text:#ffffff;'
+                              : (currentTheme === 'dark' ? 'background-color:#211F1E;color:#D49B72;border-color:#D49B72;' : 'background-color:' + escapeHtml(primaryColor) + ';'))
+                          : (currentTheme === 'dark' ? 'background-color:#1C1A19;color:#827B76;border-color:#302D2B;' : '');
+                      }
+                      var isAllAct = currentCategory === 'TODOS' && !onlyDiscounted && !showOnlyFavorites;
+                      var isDiscAct = onlyDiscounted && !showOnlyFavorites;
+                      var allBtn = '<button type="button" onclick="selectCat(\\'TODOS\\')" class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border shrink-0 ' + (isAllAct ? 'cat-pill-active text-white shadow-xs border-transparent' : 'cat-pill-inactive bg-white text-stone-600 border-stone-200/80 hover:bg-stone-50') + '" style="' + getPillStyle(isAllAct) + '">TODOS</button>';
+                      var discBtn = '<button type="button" id="btn-filter-only-discounted" aria-pressed="' + (isDiscAct ? 'true' : 'false') + '" onclick="toggleOnlyDiscounted()" class="px-2.5 py-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border shrink-0 ' + (isDiscAct ? 'cat-pill-active text-white shadow-xs border-transparent' : 'cat-pill-inactive bg-white text-stone-600 border-stone-200/80 hover:bg-stone-50') + '" style="' + getPillStyle(isDiscAct) + '">Rebajas</button>';
+                      var otherBtns = categories.filter(function(cat) { return cat !== 'TODOS'; }).map(function(cat) {
+                        var isAct = !onlyDiscounted && currentCategory === cat && !showOnlyFavorites;
+                        return '<button type="button" onclick="selectCat(\\'' + escapeHtml(cat) + '\\')" class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border shrink-0 ' + (isAct ? 'cat-pill-active text-white shadow-xs border-transparent' : 'cat-pill-inactive bg-white text-stone-600 border-stone-200/80 hover:bg-stone-50') + '" style="' + getPillStyle(isAct) + '">' + escapeHtml(cat) + '</button>';
+                      }).join('');
+                      return allBtn + discBtn + otherBtns;
+                    })() +
                   '</div>'
-                ) : '',
+                ),
               '</div>',
             '</div>',
           '</header>',
@@ -896,7 +1080,7 @@ export function generateStandaloneCatalogHTML(
                 }
               }
 
-              var hasFiltersToReset = (searchQuery && searchQuery.trim().length > 0) || showOnlyFavorites || currentCategory !== 'TODOS';
+              var hasFiltersToReset = (searchQuery && searchQuery.trim().length > 0) || showOnlyFavorites || currentCategory !== 'TODOS' || onlyDiscounted;
               var resetBtn = hasFiltersToReset
                 ? '<button type="button" onclick="resetAllCatalogFilters()" class="mt-4 px-4 py-2 bg-stone-900 dark:bg-stone-100 hover:bg-stone-800 dark:hover:bg-white text-white dark:text-stone-900 rounded-xl text-xs font-semibold cursor-pointer transition-colors">Regresar al Inicio</button>'
                 : '';
@@ -914,13 +1098,13 @@ export function generateStandaloneCatalogHTML(
               (function() {
                 var maxViews = 0;
                 products.forEach(function(item) {
-                  var v = productViews[item.id] || item.views || item.viewsCount || 0;
+                  var v = getMaxProductViews(item.id);
                   if (v > maxViews) maxViews = v;
                 });
 
                 return filtered.map(function(p) {
                   var isFav = favorites.indexOf(p.id) >= 0;
-                  var views = productViews[p.id] || 0;
+                  var views = getMaxProductViews(p.id);
                   var isTop = maxViews > 0 && views === maxViews;
                   var catHtml = (p.category && p.category.trim())
                     ? '<div class="mb-1"><span class="text-[10px] sm:text-[11px] font-semibold text-stone-600 dark:text-stone-300 uppercase tracking-wider truncate block">' + escapeHtml(p.category) + '</span></div>'
@@ -954,7 +1138,19 @@ export function generateStandaloneCatalogHTML(
                           descHtml,
                         '</div>',
                         '<div class="pt-2 sm:pt-3 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-1 sm:gap-2">',
-                          '<span class="text-xs sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate">$' + p.price + ' <span class="text-[10px] sm:text-xs font-medium text-stone-600 dark:text-stone-300">' + (p.currency || 'USD') + '</span></span>',
+                          (function() {
+                            var cur = p.currency || 'USD';
+                            var sp = String(p.salePrice !== undefined && p.salePrice !== null ? p.salePrice : (p.oldPrice !== undefined && p.oldPrice !== null ? p.oldPrice : '')).trim();
+                            var op = String(p.price !== undefined && p.price !== null ? p.price : '').trim();
+                            var spFmt = sp.charAt(0) === '$' ? sp : '$' + sp;
+                            var spHasCur = spFmt.toUpperCase().slice(-cur.length) === cur.toUpperCase();
+                            return sp !== ''
+                              ? '<div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">' +
+                                  (op !== '' ? '<span class="precio-tachado line-through text-neutral-500 dark:text-neutral-400 text-[10px] sm:text-xs font-medium" style="text-decoration:line-through;">$' + escapeHtml(op) + ' ' + escapeHtml(cur) + '</span>' : '') +
+                                  '<span class="precio-final text-xs sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate">' + escapeHtml(spFmt) + (!spHasCur ? ' <span class="text-[10px] sm:text-xs font-medium text-stone-600 dark:text-stone-300">' + escapeHtml(cur) + '</span>' : '') + '</span>' +
+                                '</div>'
+                              : '<span class="text-xs sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate">$' + p.price + ' <span class="text-[10px] sm:text-xs font-medium text-stone-600 dark:text-stone-300">' + escapeHtml(cur) + '</span></span>';
+                          })(),
                           '<div class="flex items-center gap-1 shrink-0">',
                             '<button type="button" ontouchstart="event.stopPropagation()" onpointerdown="event.stopPropagation()" onmousedown="event.stopPropagation()" onclick="shareProductClick(\\'' + p.id + '\\', event)" class="btn-share-card p-1.5 bg-white/95 dark:bg-stone-900/95 text-stone-900 dark:text-white rounded-lg sm:rounded-xl border border-stone-200/80 dark:border-stone-700/80 transition-colors shadow-2xs cursor-pointer flex items-center justify-center" title="Compartir por WhatsApp">',
                               '<svg class="icon-share-neutral w-3.5 h-3.5 sm:w-4 sm:h-4 text-stone-900 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>',
@@ -980,11 +1176,6 @@ export function generateStandaloneCatalogHTML(
         if (searchInput) {
           searchInput.addEventListener('input', function(e) {
             searchQuery = e.target.value;
-            if (searchQuery && searchQuery.trim().length > 0) {
-              pushNavView('search');
-            } else {
-              removeNavView('search');
-            }
             render();
             var newEl = document.getElementById('search-input');
             if (newEl) {
@@ -1039,11 +1230,6 @@ export function generateStandaloneCatalogHTML(
         if (e) e.stopPropagation();
         isSortMenuOpen = !isSortMenuOpen;
         isGridMenuOpen = false;
-        if (isSortMenuOpen) {
-          pushNavView('dropdown');
-        } else {
-          removeNavView('dropdown');
-        }
         render();
       };
 
@@ -1051,12 +1237,6 @@ export function generateStandaloneCatalogHTML(
         if (e) e.stopPropagation();
         currentSort = sortKey;
         isSortMenuOpen = false;
-        removeNavView('dropdown');
-        if (sortKey !== 'default') {
-          pushNavView('sort');
-        } else {
-          removeNavView('sort');
-        }
         render();
       };
 
@@ -1064,11 +1244,6 @@ export function generateStandaloneCatalogHTML(
         if (e) e.stopPropagation();
         isGridMenuOpen = !isGridMenuOpen;
         isSortMenuOpen = false;
-        if (isGridMenuOpen) {
-          pushNavView('dropdown');
-        } else {
-          removeNavView('dropdown');
-        }
         render();
       };
 
@@ -1076,7 +1251,6 @@ export function generateStandaloneCatalogHTML(
         if (e) e.stopPropagation();
         currentGrid = gridKey;
         isGridMenuOpen = false;
-        removeNavView('dropdown');
         render();
       };
 
@@ -1097,9 +1271,6 @@ export function generateStandaloneCatalogHTML(
           }
         }
         if (needsRender) {
-          if (!isSortMenuOpen && !isGridMenuOpen) {
-            removeNavView('dropdown');
-          }
           render();
         }
       });
@@ -1218,7 +1389,7 @@ export function generateStandaloneCatalogHTML(
 
               '<div class="space-y-1.5">',
                 optionsHtml,
-                '<button type="button" onclick="closeMainMenu();openExitModal()" class="w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-colors text-left cursor-pointer">',
+                '<button type="button" id="btn-drawer-exit-app" onclick="window.handleDrawerExitClick(event)" class="w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-colors text-left cursor-pointer">',
                   '<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>',
                   '<span>Salir del Catálogo</span>',
                 '</button>',
@@ -1235,20 +1406,31 @@ export function generateStandaloneCatalogHTML(
         syncBodyScrollLock();
       };
 
-      window.closeMainMenu = function() {
+      window.handleDrawerExitClick = function(e) {
+        if (e) {
+          try { e.preventDefault(); } catch(err) {}
+          try { e.stopPropagation(); } catch(err) {}
+        }
+        window.closeMainMenu();
+        setTimeout(function() {
+          window.openExitModal();
+        }, 15);
+      };
+
+      function closeMainMenu() {
         var overlay = document.getElementById('drawer-overlay');
         if (overlay) overlay.remove();
-        openedFromMenu = false;
         removeNavView('menu');
         ensureHistoryGuard(6);
+        openedFromMenu = false;
         syncBodyScrollLock();
-      };
+      }
+      window.closeMainMenu = closeMainMenu;
 
       window.exitFavoritesSubView = function() {
         showOnlyFavorites = false;
         openedFromMenu = false;
         removeNavView('favorites');
-        removeNavView('menu');
         render();
       };
 
@@ -1256,26 +1438,21 @@ export function generateStandaloneCatalogHTML(
         var overlay = document.getElementById('drawer-overlay');
         if (overlay) overlay.remove();
         openedFromMenu = false;
-        removeNavView('menu');
         syncBodyScrollLock();
 
         if (id === 'all_products') {
           openedFromMenu = false;
-          removeNavView('menu');
           window.resetAllCatalogFilters();
         } else if (id === 'favorites') {
           showOnlyFavorites = true;
           currentCategory = 'TODOS';
-          removeNavView('category');
           pushNavView('favorites');
           render();
         } else if (id === 'share') {
           openedFromMenu = false;
-          removeNavView('menu');
           shareCatalog();
         } else if (id === 'whatsapp') {
           openedFromMenu = false;
-          removeNavView('menu');
           var phone = (project.contact && project.contact.phone) ? project.contact.phone.replace(/[^0-9]/g, '') : '';
           var opt = menuOpts.find(function(o) { return o.id === 'whatsapp'; });
           var rawMsg = (opt && opt.content) || (project.messages && project.messages.contactWhatsapp) || 'Hola, me interesa ver más detalles de tu catálogo.';
@@ -1326,12 +1503,17 @@ export function generateStandaloneCatalogHTML(
         div.style.overscrollBehavior = 'contain';
         div.onclick = function() { window.closePromoDetailModal(); };
 
-        var badgeHtml = promo.badge && promo.badge.trim()
-          ? '<span class="px-2.5 py-1 bg-amber-100 text-amber-900 rounded-md text-xs font-bold uppercase tracking-wider">' + escapeHtml(promo.badge) + '</span>'
-          : '<span class="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-200/60 rounded-md text-xs font-bold uppercase tracking-wider">Promoción Especial</span>';
+        var badgeText = promo.badge && promo.badge.trim()
+          ? (promo.badge.toLowerCase().indexOf('promo') !== -1 || promo.badge.toLowerCase().indexOf('novedad') !== -1 ? 'Servicios' : promo.badge)
+          : 'Servicios';
+        var badgeHtml = '<span class="px-2.5 py-1 bg-amber-100 text-amber-900 rounded-md text-xs font-bold uppercase tracking-wider">' + escapeHtml(badgeText) + '</span>';
+
+        var promoTitle = promo.title && promo.title.trim()
+          ? (promo.title.toLowerCase().indexOf('promoc') !== -1 || promo.title.toLowerCase().indexOf('novedad') !== -1 ? 'Servicios' : promo.title)
+          : 'Servicios';
 
         var imgHtml = promo.image && promo.image.trim()
-          ? '<div class="w-full rounded-2xl overflow-hidden bg-stone-50 border border-stone-200/60 flex items-center justify-center max-h-72 mb-4"><img src="' + promo.image + '" alt="' + escapeHtml(promo.title || '') + '" class="w-full max-h-72 object-contain" /></div>'
+          ? '<div class="w-full rounded-2xl overflow-hidden bg-stone-50 border border-stone-200/60 flex items-center justify-center max-h-72 mb-4"><img src="' + promo.image + '" alt="' + escapeHtml(promoTitle) + '" class="w-full max-h-72 object-contain" /></div>'
           : '';
 
         var contentHtml = promo.content && promo.content.trim()
@@ -1347,7 +1529,7 @@ export function generateStandaloneCatalogHTML(
               '</button>',
             '</div>',
             '<div style="overscroll-behavior: contain;" class="modal-overscroll-contain overscroll-contain overflow-y-auto py-4 flex-1 space-y-4 pr-1">',
-              '<h2 class="text-xl sm:text-2xl font-bold text-stone-900 leading-snug">' + escapeHtml(promo.title || 'Detalle de la Promoción') + '</h2>',
+              '<h2 class="text-xl sm:text-2xl font-bold text-stone-900 leading-snug">' + escapeHtml(promoTitle) + '</h2>',
               imgHtml,
               contentHtml,
             '</div>',
@@ -1364,10 +1546,10 @@ export function generateStandaloneCatalogHTML(
       window.closeInfoModal = function() {
         var existing = document.getElementById('standalone-info-modal');
         if (existing) existing.remove();
-        openedFromMenu = false;
         removeNavView('info');
         removeNavView('menu');
         ensureHistoryGuard(6);
+        openedFromMenu = false;
         syncBodyScrollLock();
       };
 
@@ -1852,32 +2034,57 @@ export function generateStandaloneCatalogHTML(
         shareOrConsultProductWithImage(p, msg, fallbackWaUrl);
       };
 
+      function scrollActivePillAfterRender(prevScrollLeft) {
+        var row = document.getElementById('category-pills-row');
+        if (!row) return;
+        if (typeof prevScrollLeft === 'number') {
+          row.scrollLeft = prevScrollLeft;
+        }
+        if (showOnlyFavorites) return;
+        var activePill = row.querySelector('.cat-pill-active');
+        if (activePill && typeof activePill.scrollIntoView === 'function') {
+          activePill.scrollIntoView({
+            behavior: 'smooth',
+            inline: 'center',
+            block: 'nearest'
+          });
+        }
+      }
+
       window.selectCat = function(c) {
+        var prevRow = document.getElementById('category-pills-row');
+        var prevScrollLeft = prevRow ? prevRow.scrollLeft : 0;
         currentCategory = c;
+        onlyDiscounted = false;
         showOnlyFavorites = false;
         openedFromMenu = false;
-        removeNavView('favorites');
-        removeNavView('menu');
-        if (c && c !== 'TODOS') {
-          pushNavView('category');
+        render();
+        scrollActivePillAfterRender(prevScrollLeft);
+      };
+
+      window.toggleOnlyDiscounted = function() {
+        var prevRow = document.getElementById('category-pills-row');
+        var prevScrollLeft = prevRow ? prevRow.scrollLeft : 0;
+        if (onlyDiscounted && !showOnlyFavorites) {
+          onlyDiscounted = false;
+          currentCategory = 'TODOS';
         } else {
-          removeNavView('category');
+          onlyDiscounted = true;
+          currentCategory = 'TODOS';
+          showOnlyFavorites = false;
+          openedFromMenu = false;
         }
         render();
+        scrollActivePillAfterRender(prevScrollLeft);
       };
 
       window.resetAllCatalogFilters = function() {
         searchQuery = '';
         currentCategory = 'TODOS';
         showOnlyFavorites = false;
+        onlyDiscounted = false;
         openedFromMenu = false;
         currentSort = 'default';
-        removeNavView('search');
-        removeNavView('category');
-        removeNavView('favorites');
-        removeNavView('menu');
-        removeNavView('sort');
-        ensureHistoryGuard(6);
         var inp = document.getElementById('search-input');
         if (inp) inp.value = '';
         render();
@@ -1928,6 +2135,7 @@ export function generateStandaloneCatalogHTML(
       window.openProductDetail = function(id) {
         var p = products.find(function(item) { return item.id === id; });
         if (!p) return;
+        var isDifferentProduct = !selectedProduct || selectedProduct.id !== p.id;
         selectedProduct = p;
         currentImgIndex = 0;
         window.currentImgIndex = 0;
@@ -1937,7 +2145,7 @@ export function generateStandaloneCatalogHTML(
         }
         pushNavView('detail');
         incrementViews(p.id);
-        renderProductModal();
+        renderProductModal(!isDifferentProduct);
       };
 
       window.setModalImgIndex = function(idx) {
@@ -2014,7 +2222,6 @@ export function generateStandaloneCatalogHTML(
         var existing = document.getElementById('standalone-image-zoom-modal');
         if (existing) existing.remove();
         if (!selectedProduct) return;
-
         pushNavView('zoom');
 
         var p = selectedProduct;
@@ -2170,7 +2377,7 @@ export function generateStandaloneCatalogHTML(
         });
       };
 
-      function renderProductModal() {
+      function renderProductModal(preserveScroll) {
         var existing = document.getElementById('standalone-product-modal');
         if (!selectedProduct) {
           if (existing) existing.remove();
@@ -2184,13 +2391,13 @@ export function generateStandaloneCatalogHTML(
         var resolvedImgs = getProductImagesList(p);
         var productImgs = resolvedImgs.length > 0 ? resolvedImgs : [''];
         preloadProductImages(productImgs);
-        var views = productViews[p.id] || 1;
+        var views = getMaxProductViews(p.id);
         var isFav = favorites.indexOf(p.id) >= 0;
 
         // Top viewed calculation
         var maxViews = 0;
         products.forEach(function(item) {
-          var v = productViews[item.id] || item.views || item.viewsCount || 0;
+          var v = getMaxProductViews(item.id);
           if (v > maxViews) maxViews = v;
         });
         var isTopViewed = maxViews > 0 && views === maxViews;
@@ -2281,20 +2488,8 @@ export function generateStandaloneCatalogHTML(
           ? '<p class="text-sm sm:text-base text-stone-600 dark:text-stone-300 leading-relaxed whitespace-pre-line">' + escapeHtml(p.description) + '</p>'
           : '';
 
-        // AJUSTE 5: SKU (🏷️), Medidas (📐), Materiales (🪵) y Pedido Mínimo (📦) en UNA SOLA LÍNEA HORIZONTAL
+        // AJUSTE 5: Medidas (📐), Materiales (🪵) y Pedido Mínimo (📦) en UNA SOLA LÍNEA HORIZONTAL
         var specItems = [];
-        if (p.sku && p.sku.trim()) {
-          specItems.push([
-            '<span class="inline-flex items-center gap-1.5">',
-              '<span class="text-base select-none">🏷️</span>',
-              '<span class="text-stone-600 dark:text-stone-300 font-medium">SKU:</span>',
-              '<span class="font-mono font-semibold text-stone-900 dark:text-stone-100">' + escapeHtml(p.sku) + '</span>',
-            '</span>'
-          ].join(''));
-        }
-        if (p.sku && p.sku.trim() && ((p.dimensions && p.dimensions.trim()) || (p.material && p.material.trim()) || (p.moq && Number(p.moq) > 0))) {
-          specItems.push('<span class="text-stone-300 dark:text-stone-600 hidden sm:inline select-none">|</span>');
-        }
         if (p.dimensions && p.dimensions.trim()) {
           specItems.push([
             '<span class="inline-flex items-center gap-1.5">',
@@ -2332,6 +2527,48 @@ export function generateStandaloneCatalogHTML(
           ? '<div class="p-3 sm:p-3.5 bg-stone-50 dark:bg-stone-800/50 rounded-xl border border-stone-200/80 dark:border-stone-700/80 text-xs sm:text-sm text-stone-700 dark:text-stone-300"><div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">' + specItems.join('') + '</div></div>'
           : '';
 
+        // SECCIÓN DE ENLACES DE AFILIADOS POR PRODUCTO (Solo si el producto tiene al menos un enlace válido)
+        var validAffiliateLinks = [];
+        if (p.affiliateLinks && Array.isArray(p.affiliateLinks)) {
+          p.affiliateLinks.forEach(function(item) {
+            if (item && typeof item.url === 'string') {
+              var u = item.url.trim();
+              if (u.toLowerCase().indexOf('http://') === 0 || u.toLowerCase().indexOf('https://') === 0) {
+                var ico = (item.icon && typeof item.icon === 'string') ? item.icon.trim() : '';
+                validAffiliateLinks.push({ url: u, icon: ico });
+              }
+            }
+          });
+        }
+
+        var affiliateSectionHtml = '';
+        if (validAffiliateLinks.length > 0) {
+          var affButtonsHtml = validAffiliateLinks.map(function(affItem) {
+            var iconHtml = affItem.icon
+              ? '<img src="' + escapeHtml(affItem.icon) + '" alt="" class="w-5 h-5 object-contain shrink-0" />'
+              : '';
+            return [
+              '<a href="' + escapeHtml(affItem.url) + '" target="_blank" rel="noopener noreferrer" class="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-stone-900 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-xl text-xs sm:text-sm font-semibold shadow-2xs transition-all cursor-pointer">',
+                iconHtml,
+                '<span>Ver diseño disponible</span>',
+              '</a>'
+            ].join('');
+          }).join('');
+
+          affiliateSectionHtml = [
+            '<div class="p-4 sm:p-5 rounded-2xl bg-stone-50 dark:bg-stone-800/50 border border-stone-200/80 dark:border-stone-700/80 space-y-3 text-center">',
+              '<div>',
+                '<h3 class="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 leading-snug text-center">¿Te gusta este diseño?</h3>',
+                '<p class="text-xs sm:text-sm text-stone-600 dark:text-stone-300 mt-0.5 text-center">Puedes conseguirlo aquí</p>',
+              '</div>',
+              '<div class="space-y-2">',
+                affButtonsHtml,
+              '</div>',
+              '<p class="text-[11px] text-stone-400 dark:text-stone-400 leading-snug text-center pt-0.5">Enlaces de afiliado</p>',
+            '</div>'
+          ].join('');
+        }
+
         // 5. Productos Relacionados calculados por fórmula ponderada:
         // Puntuación = (0.7 * coincidencia_categoría) + (0.3 * coincidencia_etiquetas)
         // Desempate por popularidad (más vistas primero)
@@ -2359,7 +2596,7 @@ export function generateStandaloneCatalogHTML(
           }
 
           var score = 0.7 * categoryMatch + 0.3 * tagMatch;
-          var candViews = productViews[cand.id] || cand.views || cand.viewsCount || 0;
+          var candViews = getMaxProductViews(cand.id);
 
           return {
             product: cand,
@@ -2392,7 +2629,19 @@ export function generateStandaloneCatalogHTML(
                   '<img src="' + relImg + '" alt="' + escapeHtml(rel.name) + '" class="w-full h-full object-contain group-hover/rel:scale-105 transition-transform" />',
                 '</div>',
                 '<p class="text-xs font-semibold text-stone-800 dark:text-stone-200 line-clamp-1 mb-0.5">' + escapeHtml(rel.name) + '</p>',
-                '<p class="text-[11px] font-bold text-amber-700 dark:text-amber-400">$' + rel.price + ' <span class="text-[9px] font-medium text-stone-600 dark:text-stone-300">' + (rel.currency || 'USD') + '</span></p>',
+                (function() {
+                  var cur = rel.currency || 'USD';
+                  var sp = String(rel.salePrice !== undefined && rel.salePrice !== null ? rel.salePrice : (rel.oldPrice !== undefined && rel.oldPrice !== null ? rel.oldPrice : '')).trim();
+                  var op = String(rel.price !== undefined && rel.price !== null ? rel.price : '').trim();
+                  var spFmt = sp.charAt(0) === '$' ? sp : '$' + sp;
+                  var spHasCur = spFmt.toUpperCase().slice(-cur.length) === cur.toUpperCase();
+                  return sp !== ''
+                    ? '<p class="flex flex-wrap items-baseline gap-x-1 gap-y-0">' +
+                        (op !== '' ? '<span class="precio-tachado line-through text-neutral-500 dark:text-neutral-400 text-[9px] sm:text-[10px] font-medium" style="text-decoration:line-through;">$' + escapeHtml(op) + ' ' + escapeHtml(cur) + '</span>' : '') +
+                        '<span class="precio-final text-[11px] font-bold text-amber-700 dark:text-amber-400">' + escapeHtml(spFmt) + (!spHasCur ? ' <span class="text-[9px] font-medium text-stone-600 dark:text-stone-300">' + escapeHtml(cur) + '</span>' : '') + '</span>' +
+                      '</p>'
+                    : '<p class="text-[11px] font-bold text-amber-700 dark:text-amber-400">$' + rel.price + ' <span class="text-[9px] font-medium text-stone-600 dark:text-stone-300">' + escapeHtml(cur) + '</span></p>';
+                })(),
               '</div>'
             ].join('');
           }).join('');
@@ -2449,7 +2698,19 @@ export function generateStandaloneCatalogHTML(
                 '<div class="p-4 rounded-2xl bg-amber-500/10 dark:bg-amber-400/10 border border-amber-500/20 dark:border-amber-400/20 flex items-center justify-between">',
                   '<div>',
                     '<span class="text-xs uppercase font-extrabold tracking-wider text-amber-800 dark:text-amber-400 block">Precio FOB</span>',
-                    '<div class="text-2xl sm:text-3xl font-black text-stone-900 dark:text-stone-50">$' + p.price + ' <span class="text-sm font-semibold text-stone-600 dark:text-stone-300">' + (p.currency || 'USD') + '</span></div>',
+                    (function() {
+                      var cur = p.currency || 'USD';
+                      var sp = String(p.salePrice !== undefined && p.salePrice !== null ? p.salePrice : (p.oldPrice !== undefined && p.oldPrice !== null ? p.oldPrice : '')).trim();
+                      var op = String(p.price !== undefined && p.price !== null ? p.price : '').trim();
+                      var spFmt = sp.charAt(0) === '$' ? sp : '$' + sp;
+                      var spHasCur = spFmt.toUpperCase().slice(-cur.length) === cur.toUpperCase();
+                      return sp !== ''
+                        ? '<div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">' +
+                            (op !== '' ? '<span class="precio-tachado line-through text-neutral-500 dark:text-neutral-400 text-base sm:text-lg font-semibold" style="text-decoration:line-through;">$' + escapeHtml(op) + ' ' + escapeHtml(cur) + '</span>' : '') +
+                            '<span class="precio-final text-2xl sm:text-3xl font-black text-stone-900 dark:text-stone-50">' + escapeHtml(spFmt) + (!spHasCur ? ' <span class="text-sm font-semibold text-stone-600 dark:text-stone-300">' + escapeHtml(cur) + '</span>' : '') + '</span>' +
+                          '</div>'
+                        : '<div class="text-2xl sm:text-3xl font-black text-stone-900 dark:text-stone-50">$' + p.price + ' <span class="text-sm font-semibold text-stone-600 dark:text-stone-300">' + escapeHtml(cur) + '</span></div>';
+                    })(),
                   '</div>',
                 '</div>',
 
@@ -2460,6 +2721,9 @@ export function generateStandaloneCatalogHTML(
                   '</button>',
                 '</div>',
 
+                '<!-- SECCIÓN DE ENLACES DE AFILIADOS -->',
+                affiliateSectionHtml,
+
                 '<!-- 5. PRODUCTOS RELACIONADOS -->',
                 relatedHtml,
               '</div>',
@@ -2469,10 +2733,19 @@ export function generateStandaloneCatalogHTML(
 
         if (isNewModal) {
           document.body.appendChild(div);
-        } else {
-          var newBody = div.querySelector('#standalone-modal-body');
-          if (newBody && prevScrollTop > 0) {
+        }
+        var newBody = div.querySelector('#standalone-modal-body');
+        if (newBody) {
+          if (preserveScroll && prevScrollTop > 0) {
             newBody.scrollTop = prevScrollTop;
+          } else {
+            newBody.scrollTop = 0;
+            requestAnimationFrame(function() {
+              if (newBody) newBody.scrollTop = 0;
+            });
+            setTimeout(function() {
+              if (newBody) newBody.scrollTop = 0;
+            }, 30);
           }
         }
         syncBodyScrollLock();
@@ -2515,6 +2788,11 @@ export function generateStandaloneCatalogHTML(
       }
 
       // Initial Render & Immediate Parallel Views Sync
+      try {
+        products.forEach(function(p) {
+          recordMaxProductViews(p.id, p.views || p.viewsCount || 0);
+        });
+      } catch(e) {}
       render();
       try {
         products.forEach(function(p) {

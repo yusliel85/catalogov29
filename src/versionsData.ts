@@ -9,11 +9,62 @@ export interface VersionRelease {
 
 export const APP_VERSIONS_HISTORY: VersionRelease[] = [
   {
+    version: '32.0',
+    date: '29 de Diciembre de 2026',
+    title: 'Temporadas Editables + Precio Rebaja + Filtro Rebajas',
+    badge: 'Estable',
+    isCurrent: true,
+    highlights: [
+      'Temporadas completamente editables: CRUD completo (crear, editar, eliminar) con 3 pestañas de ícono (emoji, SVG pegado e imagen PNG/JPG/WebP/SVG con compresión 256×256 y transparencia preservada).',
+      'Posicionamiento overlay / behind con offset ajustable en overlay y migración automática de proyectos antiguos a project.seasons.',
+      'Precio con rebaja: campos "Precio 1" (product.price) y "Precio 2 Rebaja" (product.salePrice) apilados verticalmente con ayuda contextual.',
+      'Rename semántico de oldPrice a salePrice con fallback de compatibilidad y migración pasiva en respaldos JSON/HTML.',
+      'Visualización de rebaja en cliente (vista previa y HTML exportado) mostrando Precio 1 tachado junto al Precio 2 Rebaja destacado, ambos con formato de moneda consistente.',
+      'Filtro "Rebajas" compacto y excluyente en la fila de filtros con orden TODOS → Rebajas → Categorías.',
+      'Fix de contraste de .cat-pill-active en modo oscuro con temporada activa mediante variables CSS --season-primary / --season-text con fallback.',
+      'standalone-css.ts regenerado limpiamente desde el build real y textos de versión alineados en App.tsx, index.html, manifest.json y backupService.ts.',
+      'standalone-css.ts regenerado tras feature de precios con rebaja para incluir las clases faltantes (items-baseline, gap-x-1, gap-x-1.5, gap-x-2.5), corrigiendo el glitch visual de separación y alineación de precios en HTML exportado.',
+      'Auto-scroll suave al filtro activo en la fila horizontal de pills (Todos → Rebajas → Categorías): al seleccionar una pill fuera del viewport, la lista se desplaza para centrarla (scrollIntoView smooth, inline center, block nearest), con paridad preview ↔ exportado.'
+    ]
+  },
+  {
+    version: '31.0',
+    date: '12 de Noviembre de 2026',
+    title: 'Versión Estable v31.0 - Base v30.0 restaurada con navegación corregida',
+    badge: 'Estable',
+    isCurrent: false,
+    highlights: [
+      'Restauración limpia a la base v30.0: Retorno íntegro a la base probada de la versión 30.0, garantizando máxima estabilidad tanto en la vista interactiva como en el HTML exportado.',
+      'Corrección del botón físico "Atrás" en Android: Apertura inmediata y confiable del cartel de confirmación de salida al presionar "Atrás" en la pantalla principal del catálogo.',
+      'Eliminación de experimentos de múltiples catálogos y ajustes de banner: Código base simplificado y características documentadas en FUTURE_UPGRADES.md para su posterior reactivación.',
+      'Contador de vistas global con Abacus API al 100%: Concurrencia paralela optimizada, llama naranja sólida (🔥) para el producto más popular y tolerancia total al modo avión.',
+      'Buscador, filtros y favoritos al 100%: Normalización de texto con acentos, ordenamiento rápido y almacenamiento persistente local.',
+      'Compartir por WhatsApp al 100%: Enlaces limpios, textos de consulta y compatibilidad con Web Share API para adjuntar imágenes.',
+      'Preservación integral de servicios y FlexOffers: Edición completa de tarjetas de servicio, sin encabezado redundante en el carrusel y metaetiqueta de verificación en <head>.'
+    ]
+  },
+  {
+    version: '30.0',
+    date: '2 de Octubre de 2026',
+    title: 'Versión Estable v30.0 - Servicios editables, título corregido, verificación FlexOffers',
+    badge: 'Estable',
+    isCurrent: false,
+    highlights: [
+      'Sección de Promociones/Servicios con edición completa: Cada tarjeta de servicio en el panel de administración incluye un botón "Editar" que precarga los datos (título, descripción, distintivo e imagen) en el formulario, permitiendo guardar cambios directamente en la tarjeta o cancelar.',
+      'Título encima del carrusel eliminado: El carrusel horizontal de tarjetas en el catálogo se muestra limpio y despejado, sin encabezados redundantes.',
+      'Detalle de cada tarjeta adaptado a "Servicios": El modal y los distintivos de cada tarjeta muestran la denominación "Servicios" para reflejar adecuadamente servicios de grabado láser y artesanías.',
+      'Meta etiqueta de verificación FlexOffers: Integrada en la etiqueta <head> de la vista interactiva y en el archivo HTML exportado (index.html).',
+      'Enlaces de afiliados optimizados para conversión: Tarjeta de enlaces con soporte para subir ícono de plataforma (Etsy, Amazon, etc.), textos limpios y nota de afiliados centrada.',
+      'Código SKU no visible en la descripción del producto: SKU preservado en la administración pero oculto en la vista detallada del cliente para una ficha más limpia.',
+      'Consolidación de todas las funciones estables previas: Contador global paralelo (Abacus), productos visibles inmediatamente, cuadrículas 1/2/3 columnas, llama de popularidad (🔥), menú hamburguesa, zoom de imágenes, navegación rápida, favoritos y respaldo/restauración JSON e importación HTML.'
+    ]
+  },
+  {
     version: '29.0',
     date: '28 de Septiembre de 2026',
     title: 'Versión Estable v29.0 - HTML offline corregido, contraste y diseño final',
     badge: 'Estable',
-    isCurrent: true,
+    isCurrent: false,
     highlights: [
       'Auditoría completa 110/110 pruebas exitosas: Verificación integral de todas las funcionalidades del gestor, catálogo, vistas detalladas, filtros, respaldos y exportación.',
       'HTML exportado 100% autónomo (sin dependencias externas) y funcional en modo avión: CSS embebido completo (src/standalone-css.ts) y recursos integrados para operar sin conexión a Internet.',

@@ -1,7 +1,7 @@
-// v29.0 build
+// v32.0 build
 import React, { useState, useEffect } from 'react';
 import { CatalogProject, CatalogProduct, CatalogDesign, ContactInfo, MenuOptionItem, CustomMessages, CustomBlock } from './types';
-import { DEFAULT_PROJECTS, DEFAULT_MENU_OPTIONS, DEFAULT_CUSTOM_MESSAGES } from './defaultData';
+import { DEFAULT_PROJECTS, DEFAULT_MENU_OPTIONS, DEFAULT_CUSTOM_MESSAGES, DEFAULT_SEASONS } from './defaultData';
 import {
   saveProjectsToStorage,
   loadProjectsFromStorage,
@@ -10,7 +10,7 @@ import {
   saveCustomBlocksToStorage,
   loadCustomBlocksFromStorage
 } from './lib/dbService';
-import { restoreFromJSONText } from './lib/backupService';
+import { restoreFromJSONText, migrateProjectSeasons } from './lib/backupService';
 
 function normalizeProjectData(proj: CatalogProject): CatalogProject {
   const defaultOptsMap = new Map(DEFAULT_MENU_OPTIONS.map((o) => [o.id, o]));
@@ -67,9 +67,14 @@ function normalizeProjectData(proj: CatalogProject): CatalogProject {
       ? proj.subtitle
       : '';
 
-  return {
+  return migrateProjectSeasons({
     ...proj,
+    name: proj.name || 'Deja tu Huella',
     subtitle: resolvedSubtitle,
+    products: Array.isArray(proj.products) ? proj.products : [],
+    categories: Array.isArray(proj.categories) && proj.categories.length > 0 ? proj.categories : ['TODOS'],
+    tags: Array.isArray(proj.tags) ? proj.tags : [],
+    customBlocks: Array.isArray(proj.customBlocks) ? proj.customBlocks : [],
     design: {
       ...DEFAULT_PROJECTS[0].design,
       ...proj.design,
@@ -81,12 +86,13 @@ function normalizeProjectData(proj: CatalogProject): CatalogProject {
     },
     menuOptions: normalizedMenuOptions,
     messages: normalizedMessages
-  };
+  });
 }
 
 import { CatalogPreview } from './components/CatalogPreview';
 import { AdminProducts } from './components/AdminProducts';
 import { AdminDesign } from './components/AdminDesign';
+import { AdminSeasons } from './components/AdminSeasons';
 import { AdminCategories } from './components/AdminCategories';
 import { AdminTags } from './components/AdminTags';
 import { AdminContact } from './components/AdminContact';
@@ -118,7 +124,6 @@ import {
 export function App() {
   const [projects, setProjects] = useState<CatalogProject[]>(DEFAULT_PROJECTS);
   const [activeProjectId, setActiveProjectId] = useState<string>(DEFAULT_PROJECTS[0].id);
-  const [customBlocks, setCustomBlocks] = useState<CustomBlock[]>([]);
   const [viewMode, setViewMode] = useState<'preview' | 'admin'>('preview');
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -133,16 +138,27 @@ export function App() {
     async function init() {
       try {
         const storedProjects = await loadProjectsFromStorage();
-        if (storedProjects && storedProjects.length > 0) {
-          setProjects(storedProjects.map(normalizeProjectData));
-        }
         const storedBlocks = await loadCustomBlocksFromStorage();
-        if (storedBlocks) {
-          setCustomBlocks(storedBlocks);
-        }
-        const storedActiveId = await loadActiveProjectId();
-        if (storedActiveId) {
-          setActiveProjectId(storedActiveId);
+        if (storedProjects && storedProjects.length > 0) {
+          const normalized = storedProjects.map(normalizeProjectData);
+          // Migrar bloques guardados heredados al catálogo 1 si aún no tiene
+          if (
+            storedBlocks &&
+            storedBlocks.length > 0 &&
+            (!normalized[0].customBlocks || normalized[0].customBlocks.length === 0)
+          ) {
+            normalized[0].customBlocks = storedBlocks;
+          }
+          setProjects(normalized);
+          // REQUERIMIENTO 3: El primer catálogo de la lista es el activo por defecto al abrir
+          setActiveProjectId(normalized[0].id);
+        } else {
+          const initial = DEFAULT_PROJECTS.map(normalizeProjectData);
+          if (storedBlocks && storedBlocks.length > 0) {
+            initial[0].customBlocks = storedBlocks;
+          }
+          setProjects(initial);
+          setActiveProjectId(initial[0].id);
         }
       } catch (err) {
         console.warn('Init error:', err);
@@ -160,23 +176,101 @@ export function App() {
   }, [projects, isLoaded]);
 
   useEffect(() => {
-    if (!isLoaded) return;
-    saveCustomBlocksToStorage(customBlocks);
-  }, [customBlocks, isLoaded]);
-
-  useEffect(() => {
     if (!isLoaded || !activeProjectId) return;
     saveActiveProjectId(activeProjectId);
   }, [activeProjectId, isLoaded]);
 
-  // Current project
-  const currentProject = projects.find((p) => p.id === activeProjectId) || projects[0] || DEFAULT_PROJECTS[0];
+  // Current active project
+  const currentProject =
+    projects.find((p) => p.id === activeProjectId) || projects[0] || DEFAULT_PROJECTS[0];
+
+  const customBlocks = currentProject.customBlocks || [];
 
   // Updaters for active project
   const updateCurrentProject = (updater: (prev: CatalogProject) => CatalogProject) => {
     setProjects((prev) =>
       prev.map((p) => (p.id === currentProject.id ? updater(p) : p))
     );
+  };
+
+  const setCustomBlocks = (action: React.SetStateAction<CustomBlock[]>) => {
+    updateCurrentProject((p) => ({
+      ...p,
+      customBlocks: typeof action === 'function' ? action(p.customBlocks || []) : action
+    }));
+  };
+
+  // Handlers para administración de catálogos
+  const handleSelectProject = (id: string) => {
+    setActiveProjectId(id);
+  };
+
+  const handleAddProject = (customName?: string) => {
+    const newNumber = projects.length + 1;
+    const newName = customName?.trim() || `Catálogo ${newNumber}`;
+    const newId = `proj-${Date.now()}`;
+    const newProject: CatalogProject = normalizeProjectData({
+      id: newId,
+      name: newName,
+      subtitle: 'Catálogo de exhibición',
+      description: '',
+      createdAt: Date.now(),
+      products: [],
+      categories: ['TODOS'],
+      tags: [],
+      contact: {
+        name: currentProject.contact?.name || '',
+        email: currentProject.contact?.email || '',
+        phone: currentProject.contact?.phone || '',
+        company: currentProject.contact?.company || '',
+        address: '',
+        website: ''
+      },
+      design: {
+        ...currentProject.design,
+        subtitle: 'Catálogo de exhibición'
+      },
+      favorites: [],
+      menuOptions: DEFAULT_MENU_OPTIONS,
+      messages: DEFAULT_CUSTOM_MESSAGES,
+      customBlocks: [],
+      activeSeason: 'none',
+      seasonMessage: '',
+      seasons: DEFAULT_SEASONS.map((s) => ({ ...s }))
+    });
+
+    setProjects((prev) => [...prev, newProject]);
+    setActiveProjectId(newId);
+  };
+
+  const handleRenameProject = (id: string, newName: string) => {
+    if (!newName.trim()) return;
+    setProjects((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, name: newName.trim() } : p))
+    );
+  };
+
+  const handleDeleteProject = (id: string) => {
+    if (projects.length <= 1) return;
+    const idx = projects.findIndex((p) => p.id === id);
+    const remaining = projects.filter((p) => p.id !== id);
+    const nextActive = remaining[Math.max(0, idx - 1)] || remaining[0];
+    setProjects(remaining);
+    setActiveProjectId(nextActive.id);
+  };
+
+  const handleReorderProject = (id: string, direction: 'up' | 'down') => {
+    setProjects((prev) => {
+      const idx = prev.findIndex((p) => p.id === id);
+      if (idx === -1) return prev;
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const temp = next[idx];
+      next[idx] = next[targetIdx];
+      next[targetIdx] = temp;
+      return next;
+    });
   };
 
   const setProducts = (action: React.SetStateAction<CatalogProduct[]>) => {
@@ -274,28 +368,26 @@ export function App() {
     }
   }, [viewMode]);
 
-  // Import JSON handler
+  // Import JSON handler (Reemplaza el catálogo activo con los datos del respaldo)
   const handleImportJSON = (jsonText: string) => {
     try {
       const { project, customBlocks: importedBlocks } = restoreFromJSONText(jsonText);
-      const newId = project.id || `proj-${Date.now()}`;
       const resolvedBlocks = Array.isArray(importedBlocks)
         ? importedBlocks
         : Array.isArray(project.customBlocks)
         ? project.customBlocks
         : [];
-      const newProject = normalizeProjectData({
+      const restoredProject = normalizeProjectData({
         ...project,
-        id: newId,
+        id: currentProject.id, // Reemplaza los datos dentro del catálogo activo actual
         customBlocks: resolvedBlocks
       });
 
-      setProjects((prev) => {
-        const withoutSameId = prev.filter((p) => p.id !== newId);
-        return [newProject, ...withoutSameId];
-      });
-      setActiveProjectId(newId);
-      setCustomBlocks(resolvedBlocks);
+      setProjects((prev) =>
+        prev.map((p) => (p.id === currentProject.id ? restoredProject : p))
+      );
+      setIsImportModalOpen(false);
+      setOpenSection(null);
     } catch (err: unknown) {
       alert((err as Error).message || 'Error al importar archivo JSON');
     }
@@ -347,11 +439,11 @@ export function App() {
               <SlidersHorizontal className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-lg font-bold text-stone-900 leading-tight whitespace-nowrap">
-                Gestor del Catálogo
+              <h1 className="text-sm sm:text-lg font-bold text-stone-900 dark:text-stone-100 leading-tight whitespace-nowrap truncate max-w-[200px] sm:max-w-md">
+                {currentProject.name || 'Gestor del Catálogo'}
               </h1>
-              <p className="text-[11px] sm:text-xs text-stone-500 font-medium leading-normal mt-0.5 whitespace-nowrap">
-                Versión 29.0 (Estable)
+              <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 font-medium leading-normal mt-0.5 whitespace-nowrap">
+                Versión 32.0 (Estable) • Catálogo {projects.findIndex((p) => p.id === currentProject.id) + 1} de {projects.length}
               </p>
             </div>
           </div>
@@ -384,6 +476,24 @@ export function App() {
             }
             isOpen={openSection === 'design'}
             onToggle={() => toggleSection('design')}
+          />
+
+          {/* 1b. Temporadas */}
+          <AdminSeasons
+            seasons={currentProject.seasons || DEFAULT_SEASONS}
+            activeSeason={currentProject.activeSeason || 'none'}
+            onUpdateSeason={(season) =>
+              updateCurrentProject((p) => ({ ...p, activeSeason: season }))
+            }
+            onUpdateSeasons={(seasons, nextActiveSeason) =>
+              updateCurrentProject((p) => ({
+                ...p,
+                seasons,
+                activeSeason: nextActiveSeason !== undefined ? nextActiveSeason : p.activeSeason
+              }))
+            }
+            isOpen={openSection === 'seasons'}
+            onToggle={() => toggleSection('seasons')}
           />
 
           {/* 2. Promociones / Bloques Destacados */}

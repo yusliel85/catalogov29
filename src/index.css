@@ -158,7 +158,8 @@ html.dark .admin-page-bg {
 .dark .bg-white,
 .dark .bg-white\/95,
 .dark .bg-white\/90,
-.dark .bg-white\/85 {
+.dark .bg-white\/85,
+.dark .bg-white\/80 {
   background-color: #1c1917 !important;
 }
 
@@ -405,10 +406,10 @@ html.dark .cat-pill-inactive {
 
 .dark .cat-pill-active,
 html.dark .cat-pill-active {
-  background-color: #211F1E !important;
-  color: #D49B72 !important;
-  border: 1px solid #D49B72 !important;
-  border-color: #D49B72 !important;
+  background-color: var(--season-primary, #211F1E) !important;
+  color: var(--season-text, #D49B72) !important;
+  border: 1px solid var(--season-primary, #D49B72) !important;
+  border-color: var(--season-primary, #D49B72) !important;
 }
 
 /* 1. BOTÓN DE SUBIR ARRIBA (⬆️), REGRESAR/CERRAR Y BOTONES DE TARJETA (VISTAS, FAVORITOS, COMPARTIR) ADAPTABLES AL TEMA */
@@ -690,3 +691,63 @@ body.modal-scroll-locked {
   -webkit-overflow-scrolling: touch;
 }
 
+/* TEMPORADAS (Estilos base dinámicos; colores y texto se aplican desde SeasonConfig) */
+.season-ribbon {
+  width: 100%;
+  padding: 0.42rem 1rem;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  line-height: 1.35;
+  color: #ffffff;
+}
+
+.season-logo-badge {
+  display: none;
+}
+
+.season-logo-badge--overlay {
+  display: block;
+  position: absolute;
+  top: var(--icon-offset-top, -9px);
+  right: var(--icon-offset-right, -7px);
+  font-size: 20px;
+  line-height: 1;
+  transform: rotate(15deg);
+  pointer-events: none;
+  z-index: 25;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  user-select: none;
+}
+
+.season-logo-badge--overlay svg,
+.season-logo-badge--overlay img {
+  width: 24px;
+  height: 24px;
+  display: block;
+  object-fit: contain;
+}
+
+.season-logo-badge--behind {
+  display: block;
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  right: auto;
+  width: 44px;
+  height: 25px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+  user-select: none;
+}
+
+.season-logo-badge--behind svg,
+.season-logo-badge--behind img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}

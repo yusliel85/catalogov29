@@ -5,9 +5,48 @@ import {
   ContactInfo,
   MenuOptionItem,
   CustomMessages,
-  CustomBlock
+  CustomBlock,
+  SeasonConfig
 } from '../types';
-import { DEFAULT_MENU_OPTIONS, DEFAULT_CUSTOM_MESSAGES, DEFAULT_PROJECTS } from '../defaultData';
+import {
+  DEFAULT_MENU_OPTIONS,
+  DEFAULT_CUSTOM_MESSAGES,
+  DEFAULT_PROJECTS,
+  DEFAULT_SEASONS
+} from '../defaultData';
+
+export function migrateProjectSeasons(project: CatalogProject): CatalogProject {
+  const legacyMessage =
+    typeof project.seasonMessage === 'string' ? project.seasonMessage.trim() : '';
+  const rawActiveSeason =
+    typeof project.activeSeason === 'string' && project.activeSeason.trim() !== ''
+      ? project.activeSeason.trim()
+      : 'none';
+
+  let seasons: SeasonConfig[];
+  if (!Array.isArray(project.seasons)) {
+    seasons = DEFAULT_SEASONS.map((s) => ({ ...s }));
+    if (legacyMessage && rawActiveSeason !== 'none') {
+      seasons = seasons.map((s) =>
+        s.id === rawActiveSeason ? { ...s, ribbonText: legacyMessage } : s
+      );
+    }
+  } else {
+    seasons = project.seasons.map((s) => ({ ...s }));
+  }
+
+  const activeSeason =
+    rawActiveSeason !== 'none' && seasons.some((s) => s.id === rawActiveSeason)
+      ? rawActiveSeason
+      : 'none';
+
+  return {
+    ...project,
+    seasons,
+    activeSeason,
+    seasonMessage: typeof project.seasonMessage === 'string' ? project.seasonMessage : ''
+  };
+}
 
 export interface BackupPayload {
   version: string;
@@ -80,7 +119,10 @@ export function createFullJSONBackup(project: CatalogProject, customBlocks: Cust
     layoutGrid: project.design?.layoutGrid || defaultProj.design.layoutGrid || '2x2',
     footerText: project.design?.footerText !== undefined ? project.design.footerText : (defaultProj.design.footerText ?? ''),
     bannerImage: project.design?.bannerImage ?? '',
+    bannerPositionY: typeof project.design?.bannerPositionY === 'number' ? project.design.bannerPositionY : 50,
+    bannerZoom: typeof project.design?.bannerZoom === 'number' ? project.design.bannerZoom : 100,
     logoImage: project.design?.logoImage ?? '',
+    logoPosition: project.design?.logoPosition || 'left',
     subtitle: resolvedSubtitle
   };
 
@@ -90,6 +132,7 @@ export function createFullJSONBackup(project: CatalogProject, customBlocks: Cust
     ? project.customBlocks
     : [];
 
+  const migratedSeasons = migrateProjectSeasons(project);
   const completeProject: CatalogProject = {
     ...project,
     id: project.id || 'proj-1',
@@ -105,11 +148,14 @@ export function createFullJSONBackup(project: CatalogProject, customBlocks: Cust
     favorites: Array.isArray(project.favorites) ? project.favorites : [],
     menuOptions: completeMenuOptions,
     messages: completeMessages,
-    customBlocks: resolvedBlocks
+    customBlocks: resolvedBlocks,
+    seasons: migratedSeasons.seasons,
+    activeSeason: migratedSeasons.activeSeason,
+    seasonMessage: migratedSeasons.seasonMessage
   };
 
   const payload: BackupPayload = {
-    version: '29.0',
+    version: '32.0',
     exportDate: new Date().toISOString(),
     project: completeProject,
     customBlocks: resolvedBlocks
@@ -231,7 +277,10 @@ export function restoreFromJSONText(jsonText: string): {
         ? rawProject.design.footerText
         : (defaultProj.design.footerText || ''),
     bannerImage: rawProject.design?.bannerImage !== undefined ? rawProject.design.bannerImage : '',
+    bannerPositionY: typeof rawProject.design?.bannerPositionY === 'number' ? rawProject.design.bannerPositionY : 50,
+    bannerZoom: typeof rawProject.design?.bannerZoom === 'number' ? rawProject.design.bannerZoom : 100,
     logoImage: rawProject.design?.logoImage !== undefined ? rawProject.design.logoImage : '',
+    logoPosition: rawProject.design?.logoPosition || 'left',
     subtitle: restoredSubtitle
   };
 
@@ -242,6 +291,13 @@ export function restoreFromJSONText(jsonText: string): {
         name: p.name ?? '',
         sku: p.sku ?? '',
         price: typeof p.price === 'number' ? p.price : Number(p.price) || 0,
+        salePrice:
+          p.salePrice !== undefined && p.salePrice !== null
+            ? String(p.salePrice)
+            : p.oldPrice !== undefined && p.oldPrice !== null
+            ? String(p.oldPrice)
+            : '',
+        oldPrice: undefined,
         currency: p.currency || 'USD',
         category: p.category || 'General',
         categories: Array.isArray(p.categories) ? p.categories : (p.category ? [p.category] : []),
@@ -252,6 +308,16 @@ export function restoreFromJSONText(jsonText: string): {
         images: Array.isArray(p.images) ? p.images : [],
         tags: Array.isArray(p.tags) ? p.tags : [],
         colors: Array.isArray(p.colors) ? p.colors : [],
+        affiliateLinks: Array.isArray(p.affiliateLinks)
+          ? p.affiliateLinks
+              .filter((l) => l && typeof l.url === 'string' && l.url.trim().length > 0)
+              .map((l) => ({
+                url: l.url.trim(),
+                ...(l.icon && typeof l.icon === 'string' && l.icon.trim().length > 0
+                  ? { icon: l.icon.trim() }
+                  : {})
+              }))
+          : undefined,
         createdAt: p.createdAt || Date.now(),
         views: p.views,
         highlighted: p.highlighted
@@ -265,7 +331,7 @@ export function restoreFromJSONText(jsonText: string): {
     ? rawCategories
     : ['TODOS', ...rawCategories];
 
-  const project: CatalogProject = {
+  const project: CatalogProject = migrateProjectSeasons({
     ...rawProject,
     id: rawProject.id || 'proj-1',
     name: rawProject.name !== undefined ? rawProject.name : defaultProj.name,
@@ -281,7 +347,7 @@ export function restoreFromJSONText(jsonText: string): {
     menuOptions: restoredMenuOptions,
     messages: restoredMessages,
     customBlocks
-  };
+  });
 
   return { project, customBlocks };
 }
@@ -332,7 +398,7 @@ export function extractCatalogFromHTML(htmlText: string): {
     if (!project || !Array.isArray(project.products)) {
       throw new Error('Invalid project data');
     }
-    return { extractedJson, project, customBlocks };
+    return { extractedJson, project: migrateProjectSeasons(project), customBlocks };
   } catch {
     throw new Error('El archivo HTML no contiene datos válidos del catálogo');
   }

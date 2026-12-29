@@ -1,5 +1,50 @@
-import { CatalogProduct, MenuOptionItem, CustomMessages, CatalogProject } from './types';
+import { CatalogProduct, MenuOptionItem, CustomMessages, CatalogProject, SeasonConfig } from './types';
 import { DEFAULT_PRODUCT_IMAGES } from './defaultImages';
+
+export const DEFAULT_SEASONS: SeasonConfig[] = [
+  {
+    id: 'christmas',
+    name: 'Navidad',
+    ribbonText: 'Sorprende en esta Navidad regalando algo único',
+    ribbonColor: '#b91c1c',
+    primaryColor: '#9B2226',
+    icon: '🎅',
+    iconMode: 'overlay',
+    iconOffsetTop: '-9px',
+    iconOffsetRight: '-7px'
+  },
+  {
+    id: 'valentine',
+    name: 'San Valentín',
+    ribbonText: 'Sorprende con un detalle hecho a mano',
+    ribbonColor: '#db2777',
+    primaryColor: '#ec4899',
+    icon: '<svg viewBox="0 0 46 24" class="w-full h-full block" fill="none"><path d="M13.5 12C8.5 11.4 4.8 7.6 6.2 4.6C7.5 2 11.4 3.8 14 8Z" fill="#fbcfe8" stroke="#ec4899" stroke-width="1.2" stroke-linejoin="round"/><path d="M22.5 11.5C26.5 10.6 29.2 7.5 28 4.9C27 2.8 24 4.3 22 7.8Z" fill="#fbcfe8" stroke="#ec4899" stroke-width="1.2" stroke-linejoin="round"/><path d="M11.5 23C12 14.2 14.5 10.2 18 10.2C21.5 10.2 24 14.2 24.5 23Z" fill="#fff1f2" stroke="#f43f5e" stroke-width="1.2"/><path d="M13.2 6.8C13 3.4 15.3 1.2 18 1.2C20.7 1.2 23 3.4 22.8 6.8" fill="#fbbf24" stroke="#d97706" stroke-width="1.15" stroke-linecap="round"/><circle cx="14.4" cy="3.2" r="1.3" fill="#fbbf24"/><circle cx="21.6" cy="3.2" r="1.3" fill="#fbbf24"/><circle cx="18" cy="6.6" r="4.1" fill="#fed7aa" stroke="#fb7185" stroke-width="1.15"/><circle cx="16.6" cy="6.4" r="0.55" fill="#881337"/><circle cx="19.4" cy="6.4" r="0.55" fill="#881337"/><path d="M16.9 8C17.5 8.5 18.5 8.5 19.1 8" stroke="#be123c" stroke-width="1" stroke-linecap="round"/><path d="M21.5 9.2L29.5 7.2" stroke="#fed7aa" stroke-width="2.1" stroke-linecap="round"/><path d="M28 1.6C35 3.6 35.8 9.2 29.5 12.2" stroke="#be185d" stroke-width="2" stroke-linecap="round"/><line x1="28" y1="1.8" x2="29.5" y2="12" stroke="#f9a8d4" stroke-width="1"/><line x1="20.5" y1="9.4" x2="42.5" y2="2.8" stroke="#e11d48" stroke-width="1.7" stroke-linecap="round"/><path d="M39.2 1.5L43.3 2.6L40.6 5.8" stroke="#e11d48" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.8 8.3L22.2 8.9L20.8 10.9" stroke="#f43f5e" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    iconMode: 'behind'
+  },
+  {
+    id: 'mothers_day',
+    name: 'Día de la Madre',
+    ribbonText: 'El regalo perfecto para mamá',
+    ribbonColor: '#8b5cf6',
+    primaryColor: '#8b5cf6',
+    icon: '👑',
+    iconMode: 'overlay',
+    iconOffsetTop: '-10px',
+    iconOffsetRight: '3px'
+  },
+  {
+    id: 'fathers_day',
+    name: 'Día del Padre',
+    ribbonText: 'El regalo perfecto para papá',
+    ribbonColor: '#2563eb',
+    primaryColor: '#2563eb',
+    icon: '🎩',
+    iconMode: 'overlay',
+    iconOffsetTop: '-10px',
+    iconOffsetRight: '3px'
+  }
+];
 
 export const INITIAL_PRODUCTS: CatalogProduct[] = [
   {
@@ -147,7 +192,7 @@ export const DEFAULT_CUSTOM_MESSAGES: CustomMessages = {
 export const DEFAULT_PROJECTS: CatalogProject[] = [
   {
     id: "proj-1",
-    name: "Muestra de Exportación - Primavera",
+    name: "Deja tu Huella",
     subtitle: "Diseño natural, moderno y regalos que marcan",
     createdAt: Date.now() - 3 * 24 * 3600 * 1000,
     description: "Catálogo de exhibición de artículos variados en madera y corte láser. Fotos reales. Pregunta sin compromiso. El detalle perfecto, natural y moderno.\n\nHay regalos que marcan para siempre. Deja tu Huella.",
@@ -169,10 +214,17 @@ export const DEFAULT_PROJECTS: CatalogProject[] = [
       footerText: "© 2026 Artesanías Globales S.A. | Reservados todos los derechos.",
       layoutGrid: "2x2",
       subtitle: "Diseño natural, moderno y regalos que marcan",
-      logoImage: ""
+      bannerImage: "",
+      bannerPositionY: 50,
+      bannerZoom: 100,
+      logoImage: "",
+      logoPosition: "left"
     },
     favorites: [],
     menuOptions: DEFAULT_MENU_OPTIONS,
-    messages: DEFAULT_CUSTOM_MESSAGES
+    messages: DEFAULT_CUSTOM_MESSAGES,
+    activeSeason: 'none',
+    seasonMessage: '',
+    seasons: DEFAULT_SEASONS.map((s) => ({ ...s }))
   }
 ];

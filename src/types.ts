@@ -7,11 +7,19 @@ export interface ContactInfo {
   website?: string;
 }
 
+export interface AffiliateLink {
+  url: string;
+  icon?: string;
+}
+
 export interface CatalogProduct {
   id: string;
   name: string;
   sku: string;
   price: number;
+  salePrice?: string;
+  // @deprecated — usar salePrice. Se mantiene por compatibilidad de lectura; al normalizar se copia a salePrice si existe.
+  oldPrice?: string;
   currency: string;
   category: string;
   categories?: string[];
@@ -22,6 +30,7 @@ export interface CatalogProduct {
   images: string[];
   tags: string[];
   colors?: string[];
+  affiliateLinks?: AffiliateLink[];
   createdAt?: number | string;
   views?: number;
   highlighted?: boolean;
@@ -34,7 +43,10 @@ export interface CatalogDesign {
   footerText?: string;
   layoutGrid: '1x1' | '2x2' | '3x3';
   bannerImage?: string;
+  bannerPositionY?: number; // Ajuste vertical 0% a 100% (50 por defecto)
+  bannerZoom?: number;      // Zoom del banner 100% a 200% (100 por defecto)
   logoImage?: string;       // Tarea 3: Logo/Ícono editable
+  logoPosition?: 'left' | 'center' | 'right'; // MEJORA 1: Posición del logo (izquierda, centro, derecha)
   subtitle?: string;        // Tarea 3: Subtítulo editable debajo del nombre
 }
 
@@ -60,6 +72,20 @@ export interface CustomMessages {
   contactWhatsapp?: string;
 }
 
+export type SeasonId = string;
+
+export interface SeasonConfig {
+  id: string;
+  name: string;
+  ribbonText: string;
+  ribbonColor: string;
+  primaryColor: string;
+  icon: string;
+  iconMode: 'overlay' | 'behind';
+  iconOffsetTop?: string;
+  iconOffsetRight?: string;
+}
+
 export interface CatalogProject {
   id: string;
   name: string;
@@ -75,6 +101,9 @@ export interface CatalogProject {
   menuOptions?: MenuOptionItem[];
   messages?: CustomMessages;
   customBlocks?: CustomBlock[];
+  activeSeason?: SeasonId;
+  seasonMessage?: string;
+  seasons?: SeasonConfig[];
 }
 
 export interface CustomBlock {

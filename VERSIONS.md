@@ -1,8 +1,82 @@
 # Historial y Registro de Versiones Estables
 
+## v32.0.0 — 29 de Diciembre de 2026
+**Estado:** ÚLTIMA VERSIÓN MÁS ESTABLE (PUNTO DE RETORNO SEGURO)  
+**Tag / Checkpoint:** `v32.0.0-estable`  
+**Archivo exportado estándar:** `index.html`  
+
+**Temporadas completamente editables**
+- CRUD completo: crear, editar, eliminar temporadas
+- 3 pestañas de ícono: emoji, SVG pegado, imagen (PNG/JPG/WebP/SVG)
+- Carga de imagen con compresión 256×256 (transparencia preservada)
+- Posicionamiento overlay / behind con offset ajustable en overlay
+- Migración automática de proyectos viejos a project.seasons
+
+**Precio con rebaja**
+- Campos "Precio 1" (product.price) y "Precio 2 Rebaja" (product.salePrice)
+- Rename semántico: oldPrice → salePrice (con fallback de compatibilidad)
+- Visualización en cliente: ~~Precio 1~~ **Precio 2 Rebaja** con formato de moneda consistente en ambos precios
+- Layout vertical en admin con ayuda contextual
+
+**Filtro "Rebajas"**
+- Primera opción "Todos" en la fila de filtros
+- "Rebajas" muestra todos los productos con salePrice (sin importar categoría)
+- Exclusivo con las categorías: solo una opción activa a la vez
+- Botón "Rebajas" compacto
+
+**Otros**
+- Fix de contraste de .cat-pill-active en modo oscuro con temporada activa (variables CSS --season-primary / --season-text con fallback)
+- standalone-css.ts regenerado limpiamente desde el build real
+- Alineación de textos de versión en App.tsx, index.html, manifest.json
+- standalone-css.ts regenerado tras feature de precios con rebaja para incluir las clases faltantes (items-baseline, gap-x-1, gap-x-1.5, gap-x-2.5) — fix del glitch visual de separación y alineación de precios en HTML exportado.
+- Auto-scroll suave al filtro activo en la fila horizontal de pills (Todos → Rebajas → Categorías): al seleccionar una pill fuera del viewport, la lista se desplaza para centrarla (scrollIntoView con behavior smooth, inline center, block nearest). Paridad preview ↔ exportado.
+
+---
+
+## 🌟 Versión Estable v31.0 - Base v30.0 restaurada con navegación corregida
+**Fecha:** 12 de Noviembre de 2026  
+**Estado:** ÚLTIMA VERSIÓN MÁS ESTABLE (PUNTO DE RETORNO SEGURO)  
+**Tag / Checkpoint:** `v31.0-estable`  
+**Archivo exportado estándar:** `index.html`  
+
+---
+
+### Resumen Completo de Características Incluidas en Esta Versión Estable (v31.0):
+
+- **Restauración limpia a la base v30.0:** Retorno exacto y blindado a la base sólida y probada de la versión 30.0, garantizando estabilidad total en la vista interactiva y en el archivo HTML exportado.
+- **Corrección del botón físico "Atrás" en Android:** Optimización de la intercepción nativa del evento `popstate` y eliminación del contenedor estático residual en el HTML exportado. Ahora el modal de confirmación de salida se muestra de forma inmediata y confiable desde la primera pulsación en la pantalla principal del catálogo, evitando cierres imprevistos o salidas accidentales de la aplicación en navegadores móviles (Chrome Android, Brave, WebViews).
+- **Eliminación de experimentos y simplificación de arquitectura:** Se eliminaron los experimentos temporales de múltiples catálogos y ajustes complejos de zoom/posición de banner (resguardados ordenadamente en `FUTURE_UPGRADES.md` en la raíz del proyecto para su futura reactivación modular).
+- **Contador global de vistas Abacus al 100%:** Consulta paralela y resiliente (`fetchAllProductViewsParallel`), cálculo del producto más visto con llama naranja sólida (🔥), sincronización en tiempo real y tolerancia total a fallos de red o modo avión.
+- **Buscador, filtros y favoritos al 100%:** Normalización con eliminación de tildes y acentos (`normalizeSearchText`), filtrado instantáneo por texto, categorías dinámicas, ordenamiento por precio/nombre/popularidad y almacenamiento local de favoritos.
+- **Compartir por WhatsApp al 100%:** Generación de mensajes enriquecidos con enlace directo, nombre, precio y categoría, junto con compatibilidad para adjuntar imágenes mediante Web Share API nativa.
+- **Preservación de servicios y verificación FlexOffers:** Sección de servicios con edición completa, tarjetas y modales dedicados, sin títulos redundantes en carrusel y metaetiqueta `<meta name="fo-verify" ...>` integrada en `<head>`.
+
+---
+
+## 🌟 Versión Estable v30.0 - Servicios editables, título corregido, verificación FlexOffers
+**Fecha:** 2 de Octubre de 2026  
+**Estado:** VERSIÓN ESTABLE ANTERIOR  
+**Tag / Checkpoint:** `v30.0-estable`  
+**Archivo exportado estándar:** `index.html`  
+
+---
+
+### Resumen Completo de Características Incluidas en Esta Versión Estable (v30.0):
+
+- **Sección de Promociones/Servicios con edición completa en el administrador:** Cada tarjeta de servicios en el gestor cuenta con un botón "Editar" (ícono de lápiz) que abre y desplaza hacia el formulario con todos los campos precargados (título, descripción, distintivo/badge e imagen). Al tocar "Guardar" se actualiza la tarjeta específica en su lugar; incluye botón "Cancelar" para descartar sin cambios.
+- **Título encima del carrusel eliminado:** Se removió el encabezado encima del carrusel horizontal de tarjetas tanto en la vista previa del catálogo como en el HTML exportado (`index.html`), permitiendo un carrusel limpio y sin redundancias.
+- **Detalle de cada tarjeta adaptado a "Servicios":** Al tocar cualquier tarjeta del carrusel, el modal y distintivos muestran la denominación "Servicios" coherente con los servicios de grabado láser ofrecidos.
+- **Meta etiqueta de verificación FlexOffers:** Integrada en la etiqueta `<head>` de la aplicación interactiva y en el HTML exportado (`<meta name="fo-verify" content="a6374b0a-b4b5-480c-9127-f396cff2fa82" />`).
+- **Sección de Enlaces de Afiliados por Producto:** Soporte para subir ícono de plataforma externa (Etsy, Amazon, etc.), botón "Ver diseño disponible" centrado horizontalmente y nota inferior discreta "Enlaces de afiliado" centrada.
+- **Código SKU oculto de la descripción para el cliente:** El SKU se mantiene en el administrador para gestión interna pero no se expone al cliente en la vista detallada.
+- **Auditoría completa de estabilidad y funcionamiento offline:** 100% funcional en modo avión, CSS integrado en `src/standalone-css.ts`, sin dependencias CDN externas obligatorias.
+- **Consolidación de todas las funciones estables anteriores:** Contador global paralelo con API Abacus, productos visibles al instante, cuadrículas 1/2/3 columnas (2 por defecto), producto más popular con llama naranja (🔥), menú lateral hamburguesa, zoom de imágenes 100%-300%, navegación de sub-vistas con tecla "Atrás", favoritos, compartir con imagen adjunta por WhatsApp y sistema de respaldo y restauración completo (JSON y botón "Importar HTML").
+
+---
+
 ## 🌟 Versión Estable v29.0 - HTML offline corregido, contraste y diseño final
 **Fecha:** 28 de Septiembre de 2026  
-**Estado:** ÚLTIMA VERSIÓN MÁS ESTABLE (PUNTO DE RETORNO SEGURO)  
+**Estado:** VERSIÓN ESTABLE ANTERIOR  
 **Tag / Checkpoint:** `v29.0-estable`  
 **Archivo exportado estándar:** `index.html`  
 

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { CatalogDesign } from '../types';
-import { Palette, Layout, Type, ChevronDown, ChevronUp, Image as ImageIcon, Trash2, Upload, BookOpen, AlignLeft, X } from 'lucide-react';
+import { Palette, Layout, Type, ChevronDown, ChevronUp, Image as ImageIcon, Trash2, Upload, BookOpen, AlignLeft, AlignCenter, AlignRight, X } from 'lucide-react';
 import { compressImageFile } from '../lib/imageUtils';
 import { scrollToAdminSection } from '../lib/scrollUtils';
 
@@ -203,6 +203,71 @@ export function AdminDesign({
             </p>
           </div>
 
+          {/* 3b. Posición del Logo y Título en la Cabecera (MEJORA 1) */}
+          <div className="bg-stone-50/80 p-4 rounded-xl border border-stone-200/60">
+            <label className="block text-xs font-bold text-stone-800 mb-2 flex items-center gap-1.5">
+              <Layout className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+              <span>Posición del Logo en la Cabecera</span>
+            </label>
+
+            <div className="grid grid-cols-3 gap-2">
+              {/* Izquierda */}
+              <button
+                type="button"
+                id="btn-logo-pos-left"
+                onClick={() => updateField('logoPosition', 'left')}
+                className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  (!design.logoPosition || design.logoPosition === 'left')
+                    ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                    : 'bg-white hover:bg-stone-100 text-stone-700 border-stone-200'
+                }`}
+                title="Alinear logo a la izquierda (por defecto)"
+              >
+                <AlignLeft className="w-4 h-4 shrink-0" />
+                <span>Izquierda</span>
+                {(!design.logoPosition || design.logoPosition === 'left') && (
+                  <span className="hidden sm:inline text-[10px] text-amber-400 font-bold">★</span>
+                )}
+              </button>
+
+              {/* Centro */}
+              <button
+                type="button"
+                id="btn-logo-pos-center"
+                onClick={() => updateField('logoPosition', 'center')}
+                className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  design.logoPosition === 'center'
+                    ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                    : 'bg-white hover:bg-stone-100 text-stone-700 border-stone-200'
+                }`}
+                title="Centrar logo y título en la cabecera"
+              >
+                <AlignCenter className="w-4 h-4 shrink-0" />
+                <span>Centro</span>
+              </button>
+
+              {/* Derecha */}
+              <button
+                type="button"
+                id="btn-logo-pos-right"
+                onClick={() => updateField('logoPosition', 'right')}
+                className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  design.logoPosition === 'right'
+                    ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                    : 'bg-white hover:bg-stone-100 text-stone-700 border-stone-200'
+                }`}
+                title="Alinear logo a la derecha de la cabecera"
+              >
+                <AlignRight className="w-4 h-4 shrink-0" />
+                <span>Derecha</span>
+              </button>
+            </div>
+
+            <p className="text-[11px] text-stone-500 mt-2 leading-normal">
+              💡 Define la alineación del logo y el título en la cabecera (Izquierda por defecto, Centro o Derecha).
+            </p>
+          </div>
+
           {/* Campo de Banner de la Cabecera */}
           <div className="bg-stone-50/80 p-4 rounded-xl border border-stone-200/60">
             <label className="block text-xs font-bold text-stone-800 mb-2 flex items-center gap-1.5">
@@ -211,19 +276,17 @@ export function AdminDesign({
             </label>
 
             {design.bannerImage && design.bannerImage.trim() !== '' ? (
-              <div className="space-y-3 bg-white p-3 rounded-xl border border-stone-200">
-                <div className="w-full h-28 sm:h-36 rounded-xl bg-stone-100 flex items-center justify-center overflow-hidden border border-stone-200">
+              <div className="space-y-3 bg-white p-3.5 rounded-xl border border-stone-200">
+                <div className="w-full h-32 sm:h-40 rounded-xl bg-stone-100 flex items-center justify-center overflow-hidden border border-stone-200 relative">
                   <img
                     src={design.bannerImage}
                     alt="Banner actual"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover transition-all"
                   />
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-stone-800">Banner cargado</p>
-                    <p className="text-[11px] text-stone-400">Visible en la parte superior del catálogo</p>
-                  </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <p className="text-xs font-semibold text-stone-800">Banner cargado</p>
                   <button
                     type="button"
                     id="btn-remove-banner"

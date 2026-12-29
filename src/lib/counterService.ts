@@ -11,6 +11,23 @@ const REQUEST_TIMEOUT_MS = 5000;
 const MAX_CONCURRENCY = 6;
 const PENDING_HITS_KEY = 'catalog-pending-counter-hits';
 
+export function slugifyCatalogName(name?: string): string {
+  if (!name) return 'catalogo';
+  const clean = name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return clean || 'catalogo';
+}
+
+export function getCatalogNamespace(catalogName?: string): string {
+  if (!catalogName) return GLOBAL_COUNTER_NAMESPACE;
+  const slug = slugifyCatalogName(catalogName);
+  return slug.startsWith('catalogo-') ? slug : `catalogo-${slug}`;
+}
+
 export function getCleanProductKey(productId: string): string {
   if (!productId) return 'general';
   return productId.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
@@ -63,68 +80,110 @@ async function fetchWithBackoff(url: string, options: RequestInit = {}, maxRetri
 }
 
 // Local offline pending hits queue
-function getPendingHits(): Record<string, number> {
+function getPendingHits(namespace = GLOBAL_COUNTER_NAMESPACE): Record<string, number> {
   try {
-    const raw = localStorage.getItem(PENDING_HITS_KEY);
+    const raw = localStorage.getItem(`${PENDING_HITS_KEY}-${namespace}`);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
   }
 }
 
-function savePendingHits(hits: Record<string, number>) {
+function savePendingHits(hits: Record<string, number>, namespace = GLOBAL_COUNTER_NAMESPACE) {
   try {
-    localStorage.setItem(PENDING_HITS_KEY, JSON.stringify(hits));
+    localStorage.setItem(`${PENDING_HITS_KEY}-${namespace}`, JSON.stringify(hits));
   } catch {}
 }
 
-export function queuePendingHit(key: string) {
-  const hits = getPendingHits();
+export function queuePendingHit(key: string, namespace = GLOBAL_COUNTER_NAMESPACE) {
+  const hits = getPendingHits(namespace);
   hits[key] = (hits[key] || 0) + 1;
-  savePendingHits(hits);
+  savePendingHits(hits, namespace);
+}
+
+/**
+ * Obtener y guardar el valor máximo observado de vistas para un producto.
+ * Garantiza que el contador NUNCA retroceda ni se devuelva por condiciones de carrera.
+ */
+export function getMaxObservedViews(productId: string, namespace = GLOBAL_COUNTER_NAMESPACE): number {
+  try {
+    const key = `cat_max_views_${namespace}_${getCleanProductKey(productId)}`;
+    const val = localStorage.getItem(key);
+    return val ? parseInt(val, 10) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function recordMaxObservedViews(productId: string, count: number, namespace = GLOBAL_COUNTER_NAMESPACE): number {
+  const currentMax = getMaxObservedViews(productId, namespace);
+  const highest = Math.max(currentMax, count || 0);
+  try {
+    const key = `cat_max_views_${namespace}_${getCleanProductKey(productId)}`;
+    localStorage.setItem(key, String(highest));
+  } catch {}
+  return highest;
 }
 
 /**
  * Get current counter value without incrementing
  */
-export async function getProductViews(productId: string): Promise<number | null> {
+export async function getProductViews(productId: string, namespace = GLOBAL_COUNTER_NAMESPACE): Promise<number | null> {
   const key = getCleanProductKey(productId);
-  const url = `${ABACUS_BASE_URL}/get/${encodeURIComponent(GLOBAL_COUNTER_NAMESPACE)}/${encodeURIComponent(key)}`;
+  const targetNamespace = namespace || GLOBAL_COUNTER_NAMESPACE;
+  const stored = getMaxObservedViews(productId, targetNamespace);
+  const url = `${ABACUS_BASE_URL}/get/${encodeURIComponent(targetNamespace)}/${encodeURIComponent(key)}`;
   try {
     const res = await fetchWithBackoff(url, { method: 'GET' });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      return stored > 0 ? stored : null;
+    }
     const data = await res.json();
-    return typeof data.value === 'number' ? data.value : null;
+    if (typeof data.value === 'number') {
+      const highest = Math.max(data.value, stored);
+      return recordMaxObservedViews(productId, highest, targetNamespace);
+    }
+    return stored > 0 ? stored : null;
   } catch (err) {
-    return null;
+    return stored > 0 ? stored : null;
   }
 }
 
 /**
  * Increment counter and return new value
  */
-export async function incrementProductViews(productId: string): Promise<number | null> {
+export async function incrementProductViews(productId: string, namespace = GLOBAL_COUNTER_NAMESPACE): Promise<number | null> {
   const key = getCleanProductKey(productId);
-  const url = `${ABACUS_BASE_URL}/hit/${encodeURIComponent(GLOBAL_COUNTER_NAMESPACE)}/${encodeURIComponent(key)}`;
+  const targetNamespace = namespace || GLOBAL_COUNTER_NAMESPACE;
+  const currentMax = getMaxObservedViews(productId, targetNamespace);
+  const expectedNew = currentMax + 1;
+  recordMaxObservedViews(productId, expectedNew, targetNamespace);
+
+  const url = `${ABACUS_BASE_URL}/hit/${encodeURIComponent(targetNamespace)}/${encodeURIComponent(key)}`;
   try {
     const res = await fetchWithBackoff(url, { method: 'GET' });
     if (!res.ok) {
-      queuePendingHit(key);
-      return null;
+      queuePendingHit(key, targetNamespace);
+      return expectedNew;
     }
     const data = await res.json();
-    return typeof data.value === 'number' ? data.value : null;
+    if (typeof data.value === 'number') {
+      const highest = Math.max(data.value, expectedNew, getMaxObservedViews(productId, targetNamespace));
+      return recordMaxObservedViews(productId, highest, targetNamespace);
+    }
+    return expectedNew;
   } catch (err) {
-    queuePendingHit(key);
-    return null;
+    queuePendingHit(key, targetNamespace);
+    return expectedNew;
   }
 }
 
 /**
  * Flush any offline queued pending hits in parallel
  */
-export async function flushPendingHits(): Promise<void> {
-  const hits = getPendingHits();
+export async function flushPendingHits(namespace = GLOBAL_COUNTER_NAMESPACE): Promise<void> {
+  const targetNamespace = namespace || GLOBAL_COUNTER_NAMESPACE;
+  const hits = getPendingHits(targetNamespace);
   const keys = Object.keys(hits);
   if (keys.length === 0) return;
 
@@ -133,7 +192,7 @@ export async function flushPendingHits(): Promise<void> {
   await runInParallel(keys, async (key) => {
     const count = hits[key];
     for (let i = 0; i < count; i++) {
-      const url = `${ABACUS_BASE_URL}/hit/${encodeURIComponent(GLOBAL_COUNTER_NAMESPACE)}/${encodeURIComponent(key)}`;
+      const url = `${ABACUS_BASE_URL}/hit/${encodeURIComponent(targetNamespace)}/${encodeURIComponent(key)}`;
       try {
         const res = await fetchWithBackoff(url, { method: 'GET' }, 1);
         if (!res.ok) {
@@ -145,7 +204,7 @@ export async function flushPendingHits(): Promise<void> {
     }
   }, MAX_CONCURRENCY);
 
-  savePendingHits(remaining);
+  savePendingHits(remaining, targetNamespace);
 }
 
 /**
@@ -182,16 +241,20 @@ export async function runInParallel<T>(
  */
 export async function fetchAllProductViewsParallel(
   productIds: string[],
-  onUpdate: (productId: string, views: number) => void
+  onUpdate: (productId: string, views: number) => void,
+  namespace = GLOBAL_COUNTER_NAMESPACE
 ): Promise<void> {
   if (!productIds || productIds.length === 0) return;
 
   await runInParallel(
     productIds,
     async (id) => {
-      const views = await getProductViews(id);
+      const views = await getProductViews(id, namespace);
       if (views !== null && views >= 0) {
-        onUpdate(id, views);
+        const storedMax = getMaxObservedViews(id, namespace);
+        const guaranteedMax = Math.max(storedMax, views);
+        recordMaxObservedViews(id, guaranteedMax, namespace);
+        onUpdate(id, guaranteedMax);
       }
     },
     MAX_CONCURRENCY

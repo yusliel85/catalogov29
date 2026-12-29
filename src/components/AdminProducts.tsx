@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { CatalogProduct } from '../types';
-import { Plus, Trash2, Edit2, Image as ImageIcon, Check, X, Search, Tag, DollarSign, Box, Package, ChevronDown, ChevronUp } from 'lucide-react';
+import { CatalogProduct, AffiliateLink } from '../types';
+import { Plus, Trash2, Edit2, Image as ImageIcon, X, Search, Tag, DollarSign, Box, Package, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
 import { compressImageFile } from '../lib/imageUtils';
 import { scrollToAdminSection } from '../lib/scrollUtils';
 import { CustomConfirm } from './CustomConfirm';
@@ -38,6 +38,7 @@ export function AdminProducts({
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
   const [price, setPrice] = useState<number | ''>('');
+  const [salePrice, setSalePrice] = useState('');
   const [currency, setCurrency] = useState('USD');
   const [category, setCategory] = useState(categories[1] || 'General');
   const [description, setDescription] = useState('');
@@ -46,6 +47,10 @@ export function AdminProducts({
   const [moq, setMoq] = useState<number | ''>('');
   const [images, setImages] = useState<string[]>([]);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [isTagsOpen, setIsTagsOpen] = useState(false);
+  const [affiliateLinks, setAffiliateLinks] = useState<AffiliateLink[]>([]);
+  const [isAffiliateOpen, setIsAffiliateOpen] = useState(false);
+  const [affiliateError, setAffiliateError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isCollapsed) {
@@ -70,10 +75,24 @@ export function AdminProducts({
   };
 
   const filteredProducts = products.filter((p) => {
+    const norm = (s?: string) =>
+      s
+        ? s
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim()
+        : '';
+    const term = norm(searchTerm);
     const matchesSearch =
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (p.sku && p.sku.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (p.material && p.material.toLowerCase().includes(searchTerm.toLowerCase()));
+      !term ||
+      norm(p.name).includes(term) ||
+      norm(p.category).includes(term) ||
+      (p.categories && p.categories.some((c) => norm(c).includes(term))) ||
+      norm(p.sku).includes(term) ||
+      norm(p.material).includes(term) ||
+      norm(p.description).includes(term) ||
+      (p.tags && p.tags.some((t) => norm(t).includes(term)));
     const matchesCategory = selectedCategory === 'TODOS' || p.category === selectedCategory;
     return matchesSearch && matchesCategory;
   });
@@ -83,6 +102,7 @@ export function AdminProducts({
     setName('');
     setSku('');
     setPrice('');
+    setSalePrice('');
     setCurrency('USD');
     setCategory(categories[1] || 'General');
     setDescription('');
@@ -91,6 +111,10 @@ export function AdminProducts({
     setMoq('');
     setImages([]);
     setSelectedTags([]);
+    setIsTagsOpen(false);
+    setAffiliateLinks([]);
+    setIsAffiliateOpen(false);
+    setAffiliateError(null);
     setIsEditing(false);
   };
 
@@ -99,6 +123,7 @@ export function AdminProducts({
     setName(p.name);
     setSku(p.sku);
     setPrice(p.price);
+    setSalePrice(String(p.salePrice ?? p.oldPrice ?? ''));
     setCurrency(p.currency || 'USD');
     setCategory(p.category);
     setDescription(p.description);
@@ -106,7 +131,14 @@ export function AdminProducts({
     setMaterial(p.material || '');
     setMoq(p.moq || '');
     setImages(p.images || []);
-    setSelectedTags(p.tags || []);
+    setSelectedTags(Array.isArray(p.tags) ? p.tags : []);
+    setIsTagsOpen(false);
+    const existingAffiliateLinks = Array.isArray(p.affiliateLinks)
+      ? p.affiliateLinks.map((l) => ({ url: l.url || '', icon: l.icon || '' }))
+      : [];
+    setAffiliateLinks(existingAffiliateLinks);
+    setIsAffiliateOpen(false);
+    setAffiliateError(null);
     setIsEditing(true);
     scrollToAdminSection(sectionRef.current, 40);
   };
@@ -133,15 +165,77 @@ export function AdminProducts({
     setImages((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const addAffiliateLink = () => {
+    setAffiliateLinks((prev) => [...prev, { url: '', icon: '' }]);
+    setAffiliateError(null);
+  };
+
+  const removeAffiliateLink = (index: number) => {
+    setAffiliateLinks((prev) => prev.filter((_, i) => i !== index));
+    setAffiliateError(null);
+  };
+
+  const updateAffiliateLink = (index: number, field: 'url' | 'icon', value: string) => {
+    setAffiliateLinks((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, [field]: value } : item))
+    );
+    if (affiliateError) setAffiliateError(null);
+  };
+
+  const handleAffiliateIconUpload = async (
+    index: number,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const compressed = await compressImageFile(file, 200, 0.9);
+    if (compressed) {
+      updateAffiliateLink(index, 'icon', compressed);
+    }
+    e.target.value = '';
+  };
+
+  const handleToggleTag = (tagToToggle: string) => {
+    const clean = tagToToggle.trim().replace(/^#+/, '').trim();
+    if (!clean) return;
+    setSelectedTags((prev) => {
+      const exists = prev.some((t) => t.trim().toLowerCase() === clean.toLowerCase());
+      if (exists) {
+        return prev.filter((t) => t.trim().toLowerCase() !== clean.toLowerCase());
+      }
+      return [...prev, clean];
+    });
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+
+    for (let i = 0; i < affiliateLinks.length; i++) {
+      const trimmedUrl = (affiliateLinks[i].url || '').trim();
+      if (!trimmedUrl || !/^https?:\/\/.+/i.test(trimmedUrl)) {
+        setIsAffiliateOpen(true);
+        setAffiliateError(
+          `El enlace #${i + 1} debe tener una URL válida que comience con http:// o https://`
+        );
+        return;
+      }
+    }
+
+    const cleanedAffiliateLinks: AffiliateLink[] = affiliateLinks
+      .map((l) => ({
+        url: l.url.trim(),
+        ...(l.icon && l.icon.trim() ? { icon: l.icon.trim() } : {})
+      }))
+      .filter((l) => l.url.length > 0);
 
     const productData: CatalogProduct = {
       id: editingId || `prod-${Date.now()}`,
       name: name.trim(),
       sku: sku.trim() || `SKU-${Date.now().toString().slice(-4)}`,
       price: typeof price === 'number' ? price : 0,
+      salePrice: salePrice.trim(),
+      oldPrice: undefined,
       currency,
       category,
       description: description.trim(),
@@ -150,6 +244,7 @@ export function AdminProducts({
       moq: typeof moq === 'number' ? moq : undefined,
       images: images.length > 0 ? images : ['data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300"><rect width="400" height="300" fill="%23f5f5f4"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" font-family="sans-serif" font-size="20" fill="%23a8a29e">Sin Imagen</text></svg>'],
       tags: selectedTags,
+      affiliateLinks: cleanedAffiliateLinks.length > 0 ? cleanedAffiliateLinks : undefined,
       createdAt: editingId ? products.find((p) => p.id === editingId)?.createdAt || Date.now() : Date.now()
     };
 
@@ -247,9 +342,11 @@ export function AdminProducts({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="flex flex-col gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Precio</label>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Precio 1
+                  </label>
                   <input
                     type="number"
                     step="0.01"
@@ -257,10 +354,28 @@ export function AdminProducts({
                     onChange={(e) =>
                       setPrice(e.target.value === '' ? '' : parseFloat(e.target.value))
                     }
-                    placeholder="0.00"
+                    placeholder="Ej: $100.000"
                     className="w-full min-w-0 text-sm px-3 py-2 bg-white text-stone-900 border border-stone-200 rounded-xl focus:outline-none"
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Precio 2 Rebaja
+                  </label>
+                  <input
+                    type="text"
+                    value={salePrice}
+                    onChange={(e) => setSalePrice(e.target.value)}
+                    placeholder="Ej: $80.000"
+                    className="w-full min-w-0 text-sm px-3 py-2 bg-white text-stone-900 border border-stone-200 rounded-xl focus:outline-none"
+                  />
+                  <p className="text-[11px] text-stone-500 mt-1">
+                    Si rellenas este campo, se mostrará tachado el Precio 1 junto a este precio como precio final. Déjalo vacío para no mostrar rebaja.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1">Moneda</label>
                   <input
@@ -288,6 +403,87 @@ export function AdminProducts({
                         </option>
                       ))}
                   </select>
+                </div>
+              </div>
+
+              {/* Etiquetas (selector múltiple colapsable con checkboxes) */}
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Etiquetas
+                </label>
+                <div className="relative">
+                  <button
+                    type="button"
+                    id="btn-product-tags-dropdown"
+                    onClick={() => setIsTagsOpen((prev) => !prev)}
+                    className="w-full min-w-0 text-sm px-3 py-2 bg-white text-stone-900 border border-stone-200 rounded-xl focus:outline-none flex items-center justify-between gap-2 cursor-pointer hover:border-stone-300 transition-colors"
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <Tag className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                      <span className="truncate">
+                        Seleccionar etiquetas ({selectedTags.length}{' '}
+                        {selectedTags.length === 1 ? 'seleccionada' : 'seleccionadas'})
+                      </span>
+                    </span>
+                    <span className="text-stone-400 shrink-0">
+                      {isTagsOpen ? (
+                        <ChevronUp className="w-4 h-4" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
+                    </span>
+                  </button>
+
+                  {isTagsOpen && (
+                    <div
+                      id="product-tags-dropdown-panel"
+                      className="mt-1.5 bg-white border border-stone-200 rounded-xl shadow-sm overflow-hidden animate-fadeIn"
+                    >
+                      {tags.length === 0 ? (
+                        <p className="px-3 py-3 text-xs text-stone-500 text-center">
+                          No hay etiquetas disponibles. Agrégalas en el apartado "Etiquetas".
+                        </p>
+                      ) : (
+                        <div className="max-h-48 overflow-y-auto p-1.5 space-y-0.5 divide-y divide-stone-100/70">
+                          {tags.map((tag, idx) => {
+                            const cleanTag = tag.trim().replace(/^#+/, '');
+                            if (!cleanTag) return null;
+                            const isChecked = selectedTags.some(
+                              (t) => t.trim().toLowerCase() === cleanTag.toLowerCase()
+                            );
+                            return (
+                              <label
+                                key={idx}
+                                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-stone-50 cursor-pointer text-xs font-medium text-stone-800 select-none"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => handleToggleTag(cleanTag)}
+                                  className="w-4 h-4 rounded border-stone-300 accent-stone-900 cursor-pointer shrink-0"
+                                />
+                                <span className="truncate">#{cleanTag}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between px-3 py-2 bg-stone-50 border-t border-stone-100">
+                        <span className="text-[11px] text-stone-500">
+                          {selectedTags.length}{' '}
+                          {selectedTags.length === 1 ? 'seleccionada' : 'seleccionadas'}
+                        </span>
+                        <button
+                          type="button"
+                          id="btn-close-tags-dropdown"
+                          onClick={() => setIsTagsOpen(false)}
+                          className="px-3 py-1 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                        >
+                          Cerrar
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -375,6 +571,139 @@ export function AdminProducts({
                     />
                   </label>
                 </div>
+              </div>
+
+              {/* Subsección colapsable: Enlaces de afiliados (opcional) */}
+              <div className="bg-white rounded-xl border border-stone-200 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setIsAffiliateOpen((prev) => !prev)}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-left hover:bg-stone-50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span className="text-xs font-semibold text-stone-800">
+                      Enlaces de afiliados (opcional)
+                    </span>
+                    {affiliateLinks.length > 0 && (
+                      <span className="px-2 py-0.5 bg-amber-50 border border-amber-200/60 text-amber-800 rounded-full text-[11px] font-semibold">
+                        {affiliateLinks.length}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-stone-400 shrink-0">
+                    {isAffiliateOpen ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </div>
+                </button>
+
+                {isAffiliateOpen && (
+                  <div className="p-3.5 pt-3 border-t border-stone-100 space-y-3">
+                    {affiliateLinks.length > 0 && (
+                      <div className="space-y-2.5">
+                        {affiliateLinks.map((link, idx) => {
+                          const trimmed = (link.url || '').trim();
+                          const isInvalid =
+                            trimmed.length > 0 && !/^https?:\/\/.+/i.test(trimmed);
+                          return (
+                            <div
+                              key={idx}
+                              className="p-3 bg-stone-50 rounded-xl border border-stone-200/80 space-y-2"
+                            >
+                              <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5">
+                                <div className="shrink-0">
+                                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                                    Ícono (imagen)
+                                  </label>
+                                  <div className="flex items-center gap-2">
+                                    {link.icon ? (
+                                      <div className="relative w-9 h-9 rounded-xl border border-stone-200 bg-white flex items-center justify-center p-1 shrink-0">
+                                        <img
+                                          src={link.icon}
+                                          alt="Ícono"
+                                          className="w-full h-full object-contain"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => updateAffiliateLink(idx, 'icon', '')}
+                                          className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center shadow-xs cursor-pointer"
+                                          title="Quitar ícono"
+                                        >
+                                          <X className="w-2.5 h-2.5" />
+                                        </button>
+                                      </div>
+                                    ) : null}
+                                    <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer">
+                                      <ImageIcon className="w-3.5 h-3.5 text-stone-500" />
+                                      <span>{link.icon ? 'Cambiar' : 'Subir ícono'}</span>
+                                      <input
+                                        type="file"
+                                        accept="image/jpeg,image/png,image/svg+xml,image/*"
+                                        onChange={(e) => handleAffiliateIconUpload(idx, e)}
+                                        className="hidden"
+                                      />
+                                    </label>
+                                  </div>
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                                    URL del enlace *
+                                  </label>
+                                  <input
+                                    type="url"
+                                    required
+                                    value={link.url}
+                                    onChange={(e) =>
+                                      updateAffiliateLink(idx, 'url', e.target.value)
+                                    }
+                                    placeholder="https://ejemplo.com/diseno"
+                                    className={`w-full min-w-0 text-xs px-3 py-2 bg-white text-stone-900 border ${
+                                      isInvalid ? 'border-red-500' : 'border-stone-200'
+                                    } rounded-xl focus:outline-none`}
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => removeAffiliateLink(idx)}
+                                  className="shrink-0 flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 rounded-xl transition-colors cursor-pointer"
+                                  title="Eliminar enlace"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Eliminar</span>
+                                </button>
+                              </div>
+                              {isInvalid && (
+                                <p className="text-[11px] text-red-600 font-medium">
+                                  La URL debe comenzar con http:// o https://
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {affiliateError && (
+                      <p className="text-xs text-red-600 font-semibold">
+                        {affiliateError}
+                      </p>
+                    )}
+
+                    <div>
+                      <button
+                        type="button"
+                        onClick={addAffiliateLink}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Agregar enlace</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-stone-200">

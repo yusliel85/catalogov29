@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Plus, Trash2, Layout, Sparkles, Image as ImageIcon, ChevronDown, ChevronUp } from 'lucide-react';
+import { Plus, Trash2, Edit2, Check, X, Sparkles, Image as ImageIcon, ChevronDown, ChevronUp } from 'lucide-react';
 import { CustomBlock } from '../types';
 import { compressImageFile } from '../lib/imageUtils';
 import { scrollToAdminSection } from '../lib/scrollUtils';
@@ -17,7 +17,9 @@ export function AdminBlocks({ customBlocks, setCustomBlocks, isOpen, onToggle }:
   const [localCollapsed, setLocalCollapsed] = useState(true);
   const isCollapsed = isOpen !== undefined ? !isOpen : localCollapsed;
   const sectionRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [badge, setBadge] = useState('');
@@ -45,18 +47,56 @@ export function AdminBlocks({ customBlocks, setCustomBlocks, isOpen, onToggle }:
     e.target.value = '';
   };
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleStartEdit = (b: CustomBlock) => {
+    setEditingId(b.id);
+    setTitle(b.title || '');
+    setContent(b.content || '');
+    setBadge(b.badge || '');
+    setImage(b.image || '');
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 40);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingId(null);
+    setTitle('');
+    setContent('');
+    setBadge('');
+    setImage('');
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() && !content.trim()) return;
-    const newBlock: CustomBlock = {
-      id: `block-${Date.now()}`,
-      title: title.trim(),
-      content: content.trim(),
-      badge: badge.trim() || undefined,
-      image: image || undefined,
-      createdAt: Date.now()
-    };
-    setCustomBlocks((prev) => [newBlock, ...prev]);
+
+    if (editingId) {
+      setCustomBlocks((prev) =>
+        prev.map((b) =>
+          b.id === editingId
+            ? {
+                ...b,
+                title: title.trim(),
+                content: content.trim(),
+                badge: badge.trim() || undefined,
+                image: image || undefined
+              }
+            : b
+        )
+      );
+      setEditingId(null);
+    } else {
+      const newBlock: CustomBlock = {
+        id: `block-${Date.now()}`,
+        title: title.trim(),
+        content: content.trim(),
+        badge: badge.trim() || undefined,
+        image: image || undefined,
+        createdAt: Date.now()
+      };
+      setCustomBlocks((prev) => [newBlock, ...prev]);
+    }
+
     setTitle('');
     setContent('');
     setBadge('');
@@ -64,6 +104,9 @@ export function AdminBlocks({ customBlocks, setCustomBlocks, isOpen, onToggle }:
   };
 
   const handleDelete = (id: string) => {
+    if (editingId === id) {
+      handleCancelEdit();
+    }
     setCustomBlocks((prev) => prev.filter((b) => b.id !== id));
   };
 
@@ -100,8 +143,29 @@ export function AdminBlocks({ customBlocks, setCustomBlocks, isOpen, onToggle }:
 
       {!isCollapsed && (
         <div className="mt-5 pt-4 border-t border-stone-100 space-y-5 animate-fadeIn">
-          <form onSubmit={handleAdd} className="bg-stone-50 p-4 rounded-xl border border-stone-200/60 space-y-3">
-            <h4 className="text-xs font-bold text-stone-800 uppercase tracking-wider">Nuevo Bloque Destacado</h4>
+          <form
+            ref={formRef}
+            onSubmit={handleSubmit}
+            className={`p-4 rounded-xl border space-y-3 transition-colors ${
+              editingId
+                ? 'bg-amber-50/60 border-amber-200'
+                : 'bg-stone-50 border-stone-200/60'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-bold text-stone-800 uppercase tracking-wider">
+                {editingId ? 'Editar Bloque / Servicio' : 'Nuevo Bloque Destacado'}
+              </h4>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  className="text-xs text-stone-500 hover:text-stone-700 font-medium cursor-pointer"
+                >
+                  Cancelar edición
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
                 type="text"
@@ -142,13 +206,38 @@ export function AdminBlocks({ customBlocks, setCustomBlocks, isOpen, onToggle }:
                   </button>
                 )}
               </div>
-              <button
-                type="submit"
-                className="w-full sm:w-auto justify-center px-4 py-2 bg-stone-900 text-white rounded-xl text-xs font-semibold hover:bg-stone-800 transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <Plus className="w-4 h-4 shrink-0" />
-                <span>Agregar Bloque</span>
-              </button>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                {editingId && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    className="flex-1 sm:flex-initial px-4 py-2 border border-stone-300 bg-white text-stone-700 rounded-xl text-xs font-semibold hover:bg-stone-100 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>Cancelar</span>
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className={`flex-1 sm:flex-initial px-4 py-2 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
+                    editingId
+                      ? 'bg-amber-600 hover:bg-amber-700 shadow-xs'
+                      : 'bg-stone-900 hover:bg-stone-800'
+                  }`}
+                >
+                  {editingId ? (
+                    <>
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>Guardar</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>Agregar Bloque</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </form>
 
@@ -156,7 +245,11 @@ export function AdminBlocks({ customBlocks, setCustomBlocks, isOpen, onToggle }:
             {customBlocks.map((b) => (
               <div
                 key={b.id}
-                className="flex items-center justify-between gap-3 p-3.5 bg-white border border-stone-200 rounded-xl shadow-xs"
+                className={`flex items-center justify-between gap-3 p-3.5 bg-white border rounded-xl shadow-xs transition-colors ${
+                  editingId === b.id
+                    ? 'border-amber-400 bg-amber-50/20 ring-1 ring-amber-300'
+                    : 'border-stone-200'
+                }`}
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   {b.image && (
@@ -174,13 +267,30 @@ export function AdminBlocks({ customBlocks, setCustomBlocks, isOpen, onToggle }:
                     {b.content && <p className="text-xs text-stone-500 line-clamp-1 mt-0.5">{b.content}</p>}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(b.id)}
-                  className="text-stone-400 hover:text-red-600 p-1.5 transition-colors shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleStartEdit(b)}
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      editingId === b.id
+                        ? 'text-amber-700 bg-amber-100'
+                        : 'text-stone-400 hover:text-stone-700 hover:bg-stone-100'
+                    }`}
+                    title="Editar tarjeta"
+                    aria-label="Editar tarjeta"
+                  >
+                    <Edit2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(b.id)}
+                    className="text-stone-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                    title="Eliminar tarjeta"
+                    aria-label="Eliminar tarjeta"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>

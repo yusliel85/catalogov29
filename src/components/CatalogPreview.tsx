@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { CatalogProject, CatalogProduct, CustomBlock } from '../types';
 import {
   Search,
@@ -45,7 +45,10 @@ import {
 import {
   fetchAllProductViewsParallel,
   incrementProductViews,
-  flushPendingHits
+  flushPendingHits,
+  getCatalogNamespace,
+  getMaxObservedViews,
+  recordMaxObservedViews
 } from '../lib/counterService';
 import { sortProductsNewestFirst } from '../lib/productUtils';
 import { sortPromosNewestFirst } from '../lib/promoUtils';
@@ -68,6 +71,25 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
   const modalBodyRef = useRef<HTMLDivElement>(null);
   const [favorites, setFavorites] = useState<string[]>(project.favorites || []);
   const [showOnlyFavorites, setShowOnlyFavorites] = useState(false);
+  const [onlyDiscounted, setOnlyDiscounted] = useState(false);
+  const activePillRef = useRef<HTMLButtonElement | null>(null);
+  const didMountPillsRef = useRef(false);
+
+  useEffect(() => {
+    if (!didMountPillsRef.current) {
+      didMountPillsRef.current = true;
+      return;
+    }
+    if (showOnlyFavorites) return;
+    if (activePillRef.current) {
+      activePillRef.current.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+    }
+  }, [selectedCategory, onlyDiscounted, showOnlyFavorites]);
+
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [openedFromMenu, setOpenedFromMenu] = useState(false);
   const [activeInfoModal, setActiveInfoModal] = useState<'company' | 'about' | 'how_it_works' | null>(null);
@@ -95,6 +117,24 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
       document.documentElement.classList.remove('dark');
     }
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.head) return;
+    let meta = document.head.querySelector('meta[name="fo-verify"]') as HTMLMetaElement | null;
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'fo-verify';
+      meta.content = 'a6374b0a-b4b5-480c-9127-f396cff2fa82';
+      const titleEl = document.head.querySelector('title');
+      if (titleEl) {
+        document.head.insertBefore(meta, titleEl);
+      } else {
+        document.head.appendChild(meta);
+      }
+    } else {
+      meta.content = 'a6374b0a-b4b5-480c-9127-f396cff2fa82';
+    }
+  }, []);
 
   // Precargar todas las imágenes del producto al abrir la vista detallada
   useEffect(() => {
@@ -163,90 +203,114 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
   const navStackRef = useRef<string[]>([]);
   const historyGuardCountRef = useRef<number>(0);
   const historySeqRef = useRef<number>(0);
+  const isExitingAppRef = useRef<boolean>(false);
 
-  const pushHistoryEntry = () => {
+  const pushHistoryEntry = useCallback((tag: string) => {
+    if (isExitingAppRef.current) return;
     try {
-      historySeqRef.current += 1;
-      window.history.pushState({ catalogNav: 'guard', seq: historySeqRef.current }, '');
-      historyGuardCountRef.current += 1;
+      historySeqRef.current++;
+      window.history.pushState(
+        { catalogNav: tag, seq: historySeqRef.current },
+        ''
+      );
+      historyGuardCountRef.current++;
     } catch (e) {}
-  };
+  }, []);
 
-  const ensureHistoryGuard = (minDepth = 6) => {
-    const target = Math.max(minDepth, navStackRef.current.length + 4);
+  const ensureHistoryGuard = useCallback((minDepth?: number) => {
+    if (isExitingAppRef.current) return;
+    const target = Math.max(minDepth || 6, navStackRef.current.length + 4);
     while (historyGuardCountRef.current < target) {
-      pushHistoryEntry();
+      pushHistoryEntry('guard');
     }
-  };
+  }, [pushHistoryEntry]);
 
-  const removeNavView = (viewId: string) => {
-    navStackRef.current = navStackRef.current.filter((v) => v !== viewId);
-  };
+  const removeNavView = useCallback((viewId: string) => {
+    for (let i = navStackRef.current.length - 1; i >= 0; i--) {
+      if (navStackRef.current[i] === viewId) {
+        navStackRef.current.splice(i, 1);
+      }
+    }
+  }, []);
 
-  const pushNavView = (viewId: string) => {
-    const alreadyInStack = navStackRef.current.includes(viewId);
+  const pushNavView = useCallback((viewId: string) => {
+    const alreadyInStack = navStackRef.current.indexOf(viewId) >= 0;
     removeNavView(viewId);
     navStackRef.current.push(viewId);
     ensureHistoryGuard(navStackRef.current.length + 4);
     if (!alreadyInStack) {
-      pushHistoryEntry();
+      pushHistoryEntry(viewId);
     }
-  };
+  }, [removeNavView, ensureHistoryGuard, pushHistoryEntry]);
+
+  // Armar entradas de historial en cada gesto real del usuario (requerido por Chrome Android para no saltar estados en popstate)
+  useEffect(() => {
+    const events = ['click', 'touchend', 'pointerup', 'keydown'] as const;
+    const onUserGesture = () => {
+      ensureHistoryGuard(6);
+    };
+    events.forEach((evt) => document.addEventListener(evt, onUserGesture, { capture: true, passive: true }));
+    return () => {
+      events.forEach((evt) => document.removeEventListener(evt, onUserGesture, { capture: true }));
+    };
+  }, [ensureHistoryGuard]);
+
+  // Sincronizar sub-vistas con la pila de navegación
+  useEffect(() => {
+    if (isImageZoomOpen) {
+      pushNavView('zoom');
+    } else {
+      removeNavView('zoom');
+    }
+  }, [isImageZoomOpen, pushNavView, removeNavView]);
 
   useEffect(() => {
-    if (showOnlyFavorites) pushNavView('favorites');
-    else removeNavView('favorites');
-  }, [showOnlyFavorites]);
+    if (selectedProduct) {
+      pushNavView('detail');
+    } else {
+      removeNavView('detail');
+    }
+  }, [selectedProduct, pushNavView, removeNavView]);
 
   useEffect(() => {
-    if (searchTerm && searchTerm.trim().length > 0) pushNavView('search');
-    else removeNavView('search');
-  }, [searchTerm]);
+    if (showOnlyFavorites) {
+      pushNavView('favorites');
+    } else {
+      removeNavView('favorites');
+    }
+  }, [showOnlyFavorites, pushNavView, removeNavView]);
 
   useEffect(() => {
-    if (selectedCategory && selectedCategory !== 'TODOS') pushNavView('category');
-    else removeNavView('category');
-  }, [selectedCategory]);
+    if (isMenuOpen) {
+      pushNavView('menu');
+    } else {
+      removeNavView('menu');
+    }
+  }, [isMenuOpen, pushNavView, removeNavView]);
 
   useEffect(() => {
-    if (sortOption !== 'default') pushNavView('sort');
-    else removeNavView('sort');
-  }, [sortOption]);
+    if (selectedPromo) {
+      pushNavView('promo');
+    } else {
+      removeNavView('promo');
+    }
+  }, [selectedPromo, pushNavView, removeNavView]);
 
   useEffect(() => {
-    if (selectedProduct) pushNavView('detail');
-    else removeNavView('detail');
-  }, [selectedProduct]);
+    if (activeInfoModal) {
+      pushNavView('info');
+    } else {
+      removeNavView('info');
+    }
+  }, [activeInfoModal, pushNavView, removeNavView]);
 
   useEffect(() => {
-    if (isImageZoomOpen) pushNavView('zoom');
-    else removeNavView('zoom');
-  }, [isImageZoomOpen]);
-
-  useEffect(() => {
-    if (selectedPromo) pushNavView('promo');
-    else removeNavView('promo');
-  }, [selectedPromo]);
-
-  useEffect(() => {
-    if (activeInfoModal) pushNavView('info');
-    else removeNavView('info');
-  }, [activeInfoModal]);
-
-  useEffect(() => {
-    if (isMenuOpen) pushNavView('menu');
-    else removeNavView('menu');
-  }, [isMenuOpen]);
-
-  useEffect(() => {
-    if (isSortOpen || isGridOpen) pushNavView('dropdown');
-    else removeNavView('dropdown');
-  }, [isSortOpen, isGridOpen]);
-
-  useEffect(() => {
-    if (showExitModal) pushNavView('exit');
-    else removeNavView('exit');
-  }, [showExitModal]);
+    if (isSortOpen || isGridOpen) {
+      pushNavView('dropdown');
+    } else {
+      removeNavView('dropdown');
+    }
+  }, [isSortOpen, isGridOpen, pushNavView, removeNavView]);
 
   // Bloquear el scroll del fondo (html y body) cuando cualquier modal está abierto
   useEffect(() => {
@@ -285,68 +349,106 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
     };
   }, [selectedProduct, isImageZoomOpen, isMenuOpen, activeInfoModal, selectedPromo, showExitModal]);
 
-  useEffect(() => {
-    const events = ['click', 'touchend', 'pointerup', 'keydown'] as const;
-    const onUserGesture = () => {
-      ensureHistoryGuard(6);
-    };
-    events.forEach((evt) => document.addEventListener(evt, onUserGesture, { capture: true, passive: true }));
-    pushHistoryEntry();
-    pushHistoryEntry();
-    return () => {
-      events.forEach((evt) => document.removeEventListener(evt, onUserGesture, { capture: true }));
-    };
+  const openExitConfirmModal = useCallback(() => {
+    setIsMenuOpen(false);
+    pushNavView('exit');
+    setShowExitModal(true);
+  }, [pushNavView]);
+
+  const closeExitConfirmModal = useCallback(() => {
+    setShowExitModal(false);
+    removeNavView('exit');
+    ensureHistoryGuard(6);
+  }, [removeNavView, ensureHistoryGuard]);
+
+  const handleExitConfirm = useCallback(() => {
+    isExitingAppRef.current = true;
+    setShowExitModal(false);
+    try {
+      const win = window as any;
+      if (win.AndroidBridge?.closeApp) {
+        win.AndroidBridge.closeApp();
+        return;
+      }
+      if (win.AndroidBridge?.exitApp) {
+        win.AndroidBridge.exitApp();
+        return;
+      }
+    } catch (e) {}
+    try {
+      window.close();
+    } catch (e) {}
+    try {
+      if (historyGuardCountRef.current > 0) {
+        window.history.go(-(historyGuardCountRef.current + 1));
+      }
+    } catch (e) {}
+    setTimeout(() => {
+      window.location.replace('about:blank');
+    }, 120);
   }, []);
 
-  // AJUSTE 3: Manejo del botón físico "Atrás" de Android / Navegación móvil con pila (stack)
   useEffect(() => {
+    // Inicializar estados base en el historial
+    pushHistoryEntry('init_1');
+    pushHistoryEntry('init_2');
+
     const handlePopState = () => {
+      if (isExitingAppRef.current) return;
+
       if (historyGuardCountRef.current > 0) {
-        historyGuardCountRef.current -= 1;
+        historyGuardCountRef.current--;
       }
       if (historyGuardCountRef.current < 2) {
-        pushHistoryEntry();
+        pushHistoryEntry('fallback');
       }
 
-      // 1. Si está en el zoom, cierra el zoom y vuelve al detalle (SIN preguntar)
+      // 1. Zoom
       if (isImageZoomOpen) {
         setIsImageZoomOpen(false);
         return;
       }
-      // 2. Si el modal de confirmación de salida ya está abierto, lo cierra y permanece en el catálogo
+
+      // 2. Si el cartel de salida está abierto -> cerrarlo
       if (showExitModal) {
-        setShowExitModal(false);
+        closeExitConfirmModal();
         return;
       }
-      // 3. Si está en la vista detallada, cierra la vista detallada y vuelve al catálogo (SIN preguntar)
+
+      // 3. Detalle de producto
       if (selectedProduct) {
         setSelectedProduct(null);
         return;
       }
-      // 4. Si está en una promoción, cierra la promoción (SIN preguntar)
+
+      // 4. Promoción
       if (selectedPromo) {
         setSelectedPromo(null);
         return;
       }
-      // 5. Si está en un modal de información o ayuda (sub-vista), lo cierra y regresa a la pantalla principal (NO al menú de opciones)
+
+      // 5. Modal de información
       if (activeInfoModal) {
         setActiveInfoModal(null);
         setOpenedFromMenu(false);
         return;
       }
-      // 6. Si el menú hamburguesa está abierto, lo cierra (SIN preguntar)
+
+      // 6. Menú lateral
       if (isMenuOpen) {
         setIsMenuOpen(false);
         return;
       }
-      // 7. Si el menú de ordenamiento o cuadrícula está abierto, lo cierra (SIN preguntar)
+
+      // 7. Dropdown de ordenamiento o cuadrícula
       if (isSortOpen || isGridOpen) {
         setIsSortOpen(false);
         setIsGridOpen(false);
+        removeNavView('dropdown');
         return;
       }
 
-      // 8. Desapilar estados del catálogo en orden LIFO (favoritos, búsqueda, categoría, filtro)
+      // 8. Desapilar sub-vistas del catálogo (LIFO)
       while (navStackRef.current.length > 0) {
         const lastView = navStackRef.current.pop();
         if (lastView === 'favorites' && showOnlyFavorites) {
@@ -368,7 +470,7 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
         }
       }
 
-      // 9. Respaldo por si algún estado secundario sigue activo
+      // 9. Respaldo por si algún estado secundario del catálogo sigue activo fuera de la pila
       if (showOnlyFavorites) {
         setShowOnlyFavorites(false);
         setOpenedFromMenu(false);
@@ -387,12 +489,23 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
         return;
       }
 
-      // 10. Si está en la pantalla principal del catálogo, pregunta si desea salir
-      setShowExitModal(true);
+      // 10. Si NO hay nada abierto -> Cartel de salida
+      openExitConfirmModal();
     };
 
+    // Exponer globalmente para puentes nativos Android (MainActivity.kt)
+    (window as any).handleAndroidBackButton = handlePopState;
+    (window as any).openExitModal = openExitConfirmModal;
+    (window as any).closeExitModal = closeExitConfirmModal;
+    (window as any).confirmExit = handleExitConfirm;
+
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if ((window as any).handleAndroidBackButton === handlePopState) {
+        delete (window as any).handleAndroidBackButton;
+      }
+    };
   }, [
     isImageZoomOpen,
     selectedProduct,
@@ -405,7 +518,13 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
     showOnlyFavorites,
     searchTerm,
     selectedCategory,
-    sortOption
+    sortOption,
+    pushHistoryEntry,
+    closeExitConfirmModal,
+    openExitConfirmModal,
+    handleExitConfirm,
+    removeNavView,
+    ensureHistoryGuard
   ]);
 
   useEffect(() => {
@@ -555,12 +674,28 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
   ];
 
   const design = project.design;
-  const primaryColor = design?.primaryColor || '#8c6d58';
+  const activeSeason = project.activeSeason || 'none';
+  const activeSeasonConfig =
+    activeSeason !== 'none'
+      ? project.seasons?.find((s) => s.id === activeSeason) ?? null
+      : null;
+  const primaryColor = activeSeasonConfig?.primaryColor || design?.primaryColor || '#8c6d58';
+  const seasonIcon = (activeSeasonConfig?.icon || '').trim();
+  const isSeasonIconBehind = Boolean(activeSeasonConfig && activeSeasonConfig.iconMode === 'behind' && seasonIcon);
+  const isSeasonIconOverlay = Boolean(activeSeasonConfig && activeSeasonConfig.iconMode !== 'behind' && seasonIcon);
+  const isSeasonIconSvg = seasonIcon.startsWith('<');
+  const isSeasonIconImage =
+    seasonIcon.startsWith('data:image/') ||
+    seasonIcon.startsWith('http://') ||
+    seasonIcon.startsWith('https://');
+
   const secondaryColor = design?.secondaryColor || '#2b3a32';
   const fontFamily = design?.fontFamily || 'serif';
   const subtitle = design?.subtitle?.trim() || '';
   const logoImage = design?.logoImage?.trim() || '';
   const bannerImage = design?.bannerImage?.trim() || '';
+  const bannerScaleVal = logoImage ? 1.05 : 1;
+  const logoPosition = design?.logoPosition || 'left';
 
   const fontClass =
     fontFamily === 'serif' ? 'font-serif' : fontFamily === 'mono' ? 'font-mono' : 'font-sans';
@@ -597,16 +732,45 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
 
   // TAREA 1: High-speed Parallel Counter Fetching (Concurrency max 6, no sequential pause)
   const isFetchingRef = useRef(false);
+  const catalogNamespace = useMemo(() => getCatalogNamespace(project.name), [project.name]);
+
+  useEffect(() => {
+    setProductViews({});
+  }, [project.id]);
+
+  // Inicializar o combinar vistas con valores máximos guardados en localStorage
+  useEffect(() => {
+    if (project?.products) {
+      setProductViews((prev) => {
+        const next = { ...prev };
+        project.products.forEach((p) => {
+          const stored = getMaxObservedViews(p.id, catalogNamespace);
+          const current = next[p.id] || 0;
+          next[p.id] = Math.max(current, stored, p.views || 0);
+        });
+        return next;
+      });
+    }
+  }, [project.products, catalogNamespace]);
 
   const updateAllCountersParallel = async () => {
     if (isFetchingRef.current) return;
     isFetchingRef.current = true;
     try {
       const ids = sortedProducts.map((p) => p.id);
-      await fetchAllProductViewsParallel(ids, (id, views) => {
-        setProductViews((prev) => ({ ...prev, [id]: views }));
-      });
-      await flushPendingHits();
+      await fetchAllProductViewsParallel(
+        ids,
+        (id, views) => {
+          setProductViews((prev) => {
+            const current = prev[id] || 0;
+            const guaranteed = Math.max(current, views);
+            recordMaxObservedViews(id, guaranteed, catalogNamespace);
+            return { ...prev, [id]: guaranteed };
+          });
+        },
+        catalogNamespace
+      );
+      await flushPendingHits(catalogNamespace);
     } catch (err) {
       console.warn('Counter fetch error:', err);
     } finally {
@@ -623,7 +787,7 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
     }, 12000);
 
     return () => clearInterval(interval);
-  }, [sortedProducts]);
+  }, [sortedProducts, catalogNamespace]);
 
   const toggleFavorite = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -637,27 +801,61 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
     setSelectedImageIndex(0);
     setIsImageZoomOpen(false);
     setZoomScale(1);
+    if (modalBodyRef.current) {
+      modalBodyRef.current.scrollTop = 0;
+    }
+    requestAnimationFrame(() => {
+      if (modalBodyRef.current) {
+        modalBodyRef.current.scrollTop = 0;
+      }
+    });
     setTimeout(() => {
       if (modalBodyRef.current) {
         modalBodyRef.current.scrollTop = 0;
       }
-    }, 40);
+    }, 20);
 
-    // Increment views immediately in UI & API
+    // BUG 3: Increment views immediately in UI & API - SIEMPRE MÁXIMO (nunca retrocede)
+    const currentRecorded = getMaxObservedViews(product.id, catalogNamespace);
+    const prevVal = productViews[product.id] ?? product.views ?? 0;
+    const nextViews = Math.max(currentRecorded, prevVal) + 1;
+    recordMaxObservedViews(product.id, nextViews, catalogNamespace);
+
     setProductViews((prev) => ({
       ...prev,
-      [product.id]: (prev[product.id] || 0) + 1
+      [product.id]: Math.max(prev[product.id] || 0, nextViews)
     }));
 
     try {
-      const newCount = await incrementProductViews(product.id);
+      const newCount = await incrementProductViews(product.id, catalogNamespace);
       if (newCount !== null) {
-        setProductViews((prev) => ({ ...prev, [product.id]: newCount }));
+        setProductViews((prev) => ({
+          ...prev,
+          [product.id]: Math.max(prev[product.id] || 0, newCount)
+        }));
       }
     } catch (e) {
       // offline queue handles this
     }
   };
+
+  // Scroll automático al tope cada vez que cambie el producto seleccionado (BUG 2: productos relacionados)
+  useEffect(() => {
+    if (selectedProduct && modalBodyRef.current) {
+      modalBodyRef.current.scrollTop = 0;
+      requestAnimationFrame(() => {
+        if (modalBodyRef.current) {
+          modalBodyRef.current.scrollTop = 0;
+        }
+      });
+      const t = setTimeout(() => {
+        if (modalBodyRef.current) {
+          modalBodyRef.current.scrollTop = 0;
+        }
+      }, 30);
+      return () => clearTimeout(t);
+    }
+  }, [selectedProduct?.id]);
 
   // Productos relacionados calculados mediante puntuación ponderada:
   // Puntuación = (0.7 * coincidencia_categoría) + (0.3 * coincidencia_etiquetas)
@@ -713,19 +911,38 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
     return scored.slice(0, 3).map((item) => item.product);
   }, [selectedProduct, project.products, productViews]);
 
-  // Filtered products
+  // Filtered products con normalización de acentos (BUG 1)
   const filteredProducts = useMemo(() => {
+    const normalizeText = (str?: string) =>
+      str
+        ? str
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim()
+        : '';
+
+    const term = normalizeText(searchTerm);
+
     let list = sortedProducts.filter((p) => {
       const matchesSearch =
-        p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (p.description && p.description.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (p.material && p.material.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (p.tags && p.tags.some((t) => t.toLowerCase().includes(searchTerm.toLowerCase())));
+        !term ||
+        normalizeText(p.name).includes(term) ||
+        normalizeText(p.category).includes(term) ||
+        (p.categories && p.categories.some((c) => normalizeText(c).includes(term))) ||
+        normalizeText(p.sku).includes(term) ||
+        normalizeText(p.description).includes(term) ||
+        normalizeText(p.material).includes(term) ||
+        (p.tags && p.tags.some((t) => normalizeText(t).includes(term)));
 
-      const matchesCategory = selectedCategory === 'TODOS' || p.category === selectedCategory;
       const matchesFavorites = !showOnlyFavorites || favorites.includes(p.id);
+      const matchesFilter = showOnlyFavorites
+        ? true
+        : onlyDiscounted
+        ? String(p.salePrice ?? p.oldPrice ?? '').trim() !== ''
+        : selectedCategory === 'TODOS' || p.category === selectedCategory;
 
-      return matchesSearch && matchesCategory && matchesFavorites;
+      return matchesSearch && matchesFavorites && matchesFilter;
     });
 
     if (sortOption === 'az') {
@@ -745,7 +962,7 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
     }
 
     return list;
-  }, [sortedProducts, searchTerm, selectedCategory, showOnlyFavorites, favorites, sortOption, productViews]);
+  }, [sortedProducts, searchTerm, selectedCategory, showOnlyFavorites, onlyDiscounted, favorites, sortOption, productViews]);
 
   // Context-specific empty state message and icon
   const emptyStateInfo = useMemo(() => {
@@ -1147,74 +1364,175 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
     shareOrConsultProductWithImage(product, msg, fallbackWaUrl);
   };
 
-  // TAREA 2: Confirm Exit Action
-  const handleExitConfirm = () => {
-    setShowExitModal(false);
-    try {
-      window.close();
-    } catch (e) {}
-    // If window.close() is blocked by browser, redirect to about:blank or reload
-    setTimeout(() => {
-      window.location.href = 'about:blank';
-    }, 100);
-  };
-
   return (
     <div className={`catalog-page-bg min-h-screen transition-colors duration-200 ${fontClass} relative flex flex-col ${theme === 'dark' ? 'dark bg-stone-950 text-stone-100' : 'bg-stone-100/70 text-stone-900'}`}>
       {/* Header */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200/80 shadow-xs transition-all">
+        {activeSeasonConfig && activeSeasonConfig.ribbonText !== '' && (
+          <div
+            id="season-top-ribbon"
+            className="season-ribbon"
+            style={{ backgroundColor: activeSeasonConfig.ribbonColor || primaryColor }}
+          >
+            {activeSeasonConfig.ribbonText}
+          </div>
+        )}
         {/* Brand & Banner Area */}
-        <div className={`relative overflow-hidden transition-all ${bannerImage ? 'py-5 sm:py-7 px-4 sm:px-6' : 'py-3.5 px-4 sm:px-6'}`}>
-          {/* Banner de Fondo si existe */}
+        <div className={`relative overflow-hidden transition-all ${
+          bannerImage
+            ? (logoImage
+                ? 'py-5 sm:py-7 px-4 sm:px-6'
+                : 'min-h-[160px] sm:min-h-[210px] md:min-h-[250px] py-10 sm:py-14 md:py-16 px-4 sm:px-8 flex flex-col justify-center')
+            : 'py-3.5 px-4 sm:px-6'
+        }`}>
+          {/* Banner de Fondo si existe con ajuste vertical y zoom (AJUSTE 2) */}
           {bannerImage ? (
             <>
               <img
                 src={bannerImage}
                 alt=""
+                style={{
+                  transform: `scale(${bannerScaleVal})`
+                }}
                 className={`absolute inset-0 w-full h-full object-cover transition-all ${
                   logoImage
-                    ? 'blur-sm brightness-70 scale-105'
-                    : 'brightness-90'
+                    ? 'blur-sm brightness-70'
+                    : 'brightness-95 contrast-[1.03]'
                 }`}
               />
-              {/* Overlay para legibilidad */}
+              {/* Overlay para legibilidad adaptado a modo claro y oscuro */}
               <div
                 className={`absolute inset-0 transition-colors ${
                   logoImage
                     ? 'bg-black/35 backdrop-blur-[2px]'
-                    : 'bg-gradient-to-r from-black/60 via-black/30 to-black/15'
+                    : (logoPosition === 'center'
+                        ? 'bg-gradient-to-t from-black/80 via-black/45 to-black/30 dark:from-stone-950/85 dark:via-black/60 dark:to-black/40'
+                        : (logoPosition === 'right'
+                            ? 'bg-gradient-to-l from-black/80 via-black/50 to-black/20 dark:from-stone-950/85 dark:via-black/60 dark:to-stone-950/30'
+                            : 'bg-gradient-to-r from-black/80 via-black/50 to-black/20 dark:from-stone-950/85 dark:via-black/60 dark:to-stone-950/30'))
                 }`}
               />
             </>
           ) : null}
 
           {/* Foreground content: Logo + Title/Subtitle + Actions */}
-          <div className="max-w-7xl mx-auto flex items-center justify-between gap-4 relative z-10">
+          <div className={`max-w-7xl mx-auto w-full relative z-10 ${
+            logoPosition === 'center'
+              ? 'relative flex items-center justify-center min-h-[56px]'
+              : (logoPosition === 'right'
+                  ? 'flex items-center justify-between gap-4 flex-row-reverse'
+                  : 'flex items-center justify-between gap-4')
+          }`}>
             {/* Brand: Logo and Title/Subtitle */}
-            <div className="flex items-center gap-3.5 min-w-0">
+            <div className={`min-w-0 ${
+              logoPosition === 'center'
+                ? 'flex flex-col sm:flex-row items-center justify-center text-center gap-2 sm:gap-3.5 max-w-full px-16 sm:px-24 mx-auto'
+                : (logoPosition === 'right'
+                    ? 'flex items-center gap-3.5 text-right justify-end flex-row-reverse'
+                    : 'flex items-center gap-3.5 text-left justify-start')
+            }`}>
+              {/* AJUSTE 1: Borde del logo sutil y delgado similar a los botones de la derecha */}
               {logoImage ? (
-                <div
-                  className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center transition-all ${
-                    bannerImage
-                      ? 'bg-white/95 border-2 border-white/85 shadow-lg'
-                      : 'bg-stone-100 border border-stone-200/90 shadow-2xs'
-                  }`}
-                >
-                  <img
-                    src={logoImage}
-                    alt={project.name}
-                    className="w-full h-full object-contain p-0.5"
-                  />
+                <div className="relative shrink-0 logo-season-wrapper">
+                  <div
+                    className={`relative z-10 w-12 h-12 sm:w-14 sm:h-14 rounded-2xl ${
+                      isSeasonIconBehind ? 'overflow-visible' : 'overflow-hidden'
+                    } shrink-0 flex items-center justify-center transition-all bg-white/90 dark:bg-stone-900/85 backdrop-blur-sm border border-stone-200/60 dark:border-stone-700/70 shadow-sm`}
+                  >
+                    {isSeasonIconBehind && (
+                      isSeasonIconSvg ? (
+                        <span
+                          id="season-logo-badge"
+                          className="season-logo-badge season-logo-badge--behind"
+                          aria-hidden="true"
+                          dangerouslySetInnerHTML={{ __html: seasonIcon }}
+                        />
+                      ) : isSeasonIconImage ? (
+                        <span
+                          id="season-logo-badge"
+                          className="season-logo-badge season-logo-badge--behind"
+                          aria-hidden="true"
+                        >
+                          <img
+                            src={seasonIcon}
+                            alt=""
+                          />
+                        </span>
+                      ) : (
+                        <span
+                          id="season-logo-badge"
+                          className="season-logo-badge season-logo-badge--behind"
+                          aria-hidden="true"
+                        >
+                          {seasonIcon}
+                        </span>
+                      )
+                    )}
+                    <img
+                      src={logoImage}
+                      alt={project.name}
+                      className="relative z-10 w-full h-full object-contain p-0.5 rounded-2xl"
+                    />
+                  </div>
+                  {isSeasonIconOverlay && (
+                    isSeasonIconSvg ? (
+                      <span
+                        id="season-logo-badge"
+                        className="season-logo-badge season-logo-badge--overlay"
+                        style={{
+                          top: activeSeasonConfig?.iconOffsetTop || '-9px',
+                          right: activeSeasonConfig?.iconOffsetRight || '-7px'
+                        }}
+                        aria-hidden="true"
+                        dangerouslySetInnerHTML={{ __html: seasonIcon }}
+                      />
+                    ) : isSeasonIconImage ? (
+                      <span
+                        id="season-logo-badge"
+                        className="season-logo-badge season-logo-badge--overlay"
+                        style={{
+                          top: activeSeasonConfig?.iconOffsetTop || '-9px',
+                          right: activeSeasonConfig?.iconOffsetRight || '-7px'
+                        }}
+                        aria-hidden="true"
+                      >
+                        <img
+                          src={seasonIcon}
+                          alt=""
+                        />
+                      </span>
+                    ) : (
+                      <span
+                        id="season-logo-badge"
+                        className="season-logo-badge season-logo-badge--overlay"
+                        style={{
+                          top: activeSeasonConfig?.iconOffsetTop || '-9px',
+                          right: activeSeasonConfig?.iconOffsetRight || '-7px'
+                        }}
+                        aria-hidden="true"
+                      >
+                        {seasonIcon}
+                      </span>
+                    )
+                  )}
                 </div>
               ) : null}
 
-              <div className="min-w-0">
+              <div className={`min-w-0 ${
+                logoPosition === 'center'
+                  ? 'text-center'
+                  : (logoPosition === 'right'
+                      ? 'text-right'
+                      : 'text-left')
+              }`}>
                 {project.name ? (
                   <h1
-                    className={`text-lg sm:text-2xl font-bold tracking-tight truncate leading-tight transition-colors ${
+                    className={`tracking-tight truncate leading-tight transition-colors ${
                       bannerImage
-                        ? 'text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]'
-                        : 'text-stone-900'
+                        ? (logoImage
+                            ? 'text-lg sm:text-2xl font-bold text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]'
+                            : 'text-xl sm:text-3xl md:text-4xl font-extrabold text-white drop-shadow-[0_3px_8px_rgba(0,0,0,0.95)]')
+                        : 'text-lg sm:text-2xl font-bold text-stone-900 dark:text-stone-100'
                     }`}
                   >
                     {project.name}
@@ -1222,10 +1540,12 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                 ) : null}
                 {subtitle ? (
                   <p
-                    className={`text-xs sm:text-sm truncate leading-normal mt-0.5 transition-colors ${
+                    className={`leading-normal transition-colors ${
                       bannerImage
-                        ? 'text-stone-100/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]'
-                        : 'text-stone-600 dark:text-stone-300 font-medium'
+                        ? (logoImage
+                            ? 'text-xs sm:text-sm text-stone-100/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] mt-0.5'
+                            : 'text-sm sm:text-base md:text-lg font-medium text-stone-100/95 drop-shadow-[0_2px_5px_rgba(0,0,0,0.9)] mt-1 sm:mt-1.5')
+                        : 'text-xs sm:text-sm text-stone-600 dark:text-stone-300 font-medium mt-0.5'
                     }`}
                   >
                     {subtitle}
@@ -1235,7 +1555,11 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
             </div>
 
             {/* Actions */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className={`flex items-center gap-1.5 sm:gap-2 shrink-0 ${
+              logoPosition === 'center'
+                ? 'absolute right-0 top-1/2 -translate-y-1/2 z-20'
+                : ''
+            }`}>
               {onOpenAdmin && (
                 <button
                   type="button"
@@ -1244,7 +1568,7 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                   className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                     bannerImage
                       ? 'bg-white/90 hover:bg-white text-stone-800 shadow-sm'
-                      : 'bg-stone-100 hover:bg-stone-200 text-stone-700'
+                      : 'bg-stone-100 hover:bg-stone-200 text-stone-700 dark:bg-stone-800 dark:text-stone-200 dark:hover:bg-stone-700'
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" /> Gestor
@@ -1434,38 +1758,101 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
               </div>
             </div>
 
-            {/* Categories pills */}
+            {/* Categories pills: TODOS -> Rebajas -> Categorías (excluyentes) */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none relative z-10" style={{ position: 'relative', zIndex: 10 }}>
-              {(project.categories || ['TODOS']).map((cat) => {
-                const isActive = selectedCategory === cat && !showOnlyFavorites;
+              {(() => {
+                const isAllActive = selectedCategory === 'TODOS' && !onlyDiscounted && !showOnlyFavorites;
+                const isDiscountActive = onlyDiscounted && !showOnlyFavorites;
+                const otherCategories = (project.categories || ['TODOS']).filter((cat) => cat !== 'TODOS');
+                const getPillStyle = (active: boolean) =>
+                  active
+                    ? activeSeasonConfig
+                      ? ({
+                          backgroundColor: primaryColor,
+                          color: '#ffffff',
+                          borderColor: primaryColor,
+                          '--season-primary': primaryColor,
+                          '--season-text': '#ffffff'
+                        } as React.CSSProperties)
+                      : theme === 'dark'
+                      ? { backgroundColor: '#211F1E', color: '#D49B72', borderColor: '#D49B72' }
+                      : { backgroundColor: primaryColor }
+                    : theme === 'dark'
+                    ? { backgroundColor: '#1C1A19', color: '#827B76', borderColor: '#302D2B' }
+                    : undefined;
+
                 return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategory(cat);
-                      setShowOnlyFavorites(false);
-                      setOpenedFromMenu(false);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border ${
-                      isActive
-                        ? 'cat-pill-active text-white shadow-xs border-transparent'
-                        : 'cat-pill-inactive bg-white text-stone-600 border-stone-200/80 hover:bg-stone-50'
-                    }`}
-                    style={
-                      isActive
-                        ? theme === 'dark'
-                          ? { backgroundColor: '#211F1E', color: '#D49B72', borderColor: '#D49B72' }
-                          : { backgroundColor: primaryColor }
-                        : theme === 'dark'
-                        ? { backgroundColor: '#1C1A19', color: '#827B76', borderColor: '#302D2B' }
-                        : undefined
-                    }
-                  >
-                    {cat}
-                  </button>
+                  <>
+                    <button
+                      ref={isAllActive ? activePillRef : null}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('TODOS');
+                        setOnlyDiscounted(false);
+                        setShowOnlyFavorites(false);
+                        setOpenedFromMenu(false);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border shrink-0 ${
+                        isAllActive
+                          ? 'cat-pill-active text-white shadow-xs border-transparent'
+                          : 'cat-pill-inactive bg-white text-stone-600 border-stone-200/80 hover:bg-stone-50'
+                      }`}
+                      style={getPillStyle(isAllActive)}
+                    >
+                      TODOS
+                    </button>
+                    <button
+                      ref={isDiscountActive ? activePillRef : null}
+                      type="button"
+                      id="btn-filter-only-discounted"
+                      aria-pressed={isDiscountActive}
+                      onClick={() => {
+                        if (onlyDiscounted && !showOnlyFavorites) {
+                          setOnlyDiscounted(false);
+                          setSelectedCategory('TODOS');
+                        } else {
+                          setOnlyDiscounted(true);
+                          setSelectedCategory('TODOS');
+                          setShowOnlyFavorites(false);
+                          setOpenedFromMenu(false);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border shrink-0 ${
+                        isDiscountActive
+                          ? 'cat-pill-active text-white shadow-xs border-transparent'
+                          : 'cat-pill-inactive bg-white text-stone-600 border-stone-200/80 hover:bg-stone-50'
+                      }`}
+                      style={getPillStyle(isDiscountActive)}
+                    >
+                      Rebajas
+                    </button>
+                    {otherCategories.map((cat) => {
+                      const isActive = !onlyDiscounted && selectedCategory === cat && !showOnlyFavorites;
+                      return (
+                        <button
+                          key={cat}
+                          ref={isActive ? activePillRef : null}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory(cat);
+                            setOnlyDiscounted(false);
+                            setShowOnlyFavorites(false);
+                            setOpenedFromMenu(false);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border shrink-0 ${
+                            isActive
+                              ? 'cat-pill-active text-white shadow-xs border-transparent'
+                              : 'cat-pill-inactive bg-white text-stone-600 border-stone-200/80 hover:bg-stone-50'
+                          }`}
+                          style={getPillStyle(isActive)}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </>
                 );
-              })}
+              })()}
             </div>
           </div>
         </div>
@@ -1514,7 +1901,7 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                       ? 'w-full'
                       : 'w-[85%] sm:w-[460px] md:w-[500px] shrink-0 snap-start'
                   }`}
-                  title="Ver detalle de la promoción"
+                  title="Ver detalle del servicio"
                 >
                   {promo.image && (
                     <img
@@ -1527,11 +1914,13 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                     <div className="flex items-center gap-2 mb-1">
                       {promo.badge && (
                         <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-md text-[10px] font-bold uppercase">
-                          {promo.badge}
+                          {promo.badge.toLowerCase().includes('promo') || promo.badge.toLowerCase().includes('novedad') ? 'Servicios' : promo.badge}
                         </span>
                       )}
                       <h3 className="font-bold text-sm sm:text-base text-stone-900 truncate">
-                        {promo.title}
+                        {promo.title && (promo.title.toLowerCase().includes('promoc') || promo.title.toLowerCase().includes('novedad'))
+                          ? 'Servicios'
+                          : promo.title}
                       </h3>
                     </div>
                     {promo.content && (
@@ -1559,13 +1948,14 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
             <p className="text-stone-600 text-sm font-medium">
               {emptyStateInfo.message}
             </p>
-            {(searchTerm || showOnlyFavorites || selectedCategory !== 'TODOS') && (
+            {(searchTerm || showOnlyFavorites || selectedCategory !== 'TODOS' || onlyDiscounted) && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchTerm('');
                   setSelectedCategory('TODOS');
                   setShowOnlyFavorites(false);
+                  setOnlyDiscounted(false);
                   setOpenedFromMenu(false);
                 }}
                 className="mt-4 px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
@@ -1653,9 +2043,41 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                     </div>
 
                     <div className="pt-2 sm:pt-3 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-1 sm:gap-2">
-                      <span className="text-xs sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate">
-                        ${p.price} <span className="text-[10px] sm:text-xs font-medium text-stone-600 dark:text-stone-300">{p.currency || 'USD'}</span>
-                      </span>
+                      {(() => {
+                        const currency = p.currency || 'USD';
+                        const salePrice = String(p.salePrice ?? p.oldPrice ?? '').trim();
+                        const hasSale = salePrice !== '';
+                        const originalPrice = String(p.price ?? '').trim();
+                        const saleFormatted = salePrice.startsWith('$') ? salePrice : `$${salePrice}`;
+                        const saleHasCurrency = saleFormatted.toUpperCase().endsWith(currency.toUpperCase());
+                        return hasSale ? (
+                          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+                            {originalPrice !== '' && (
+                              <span
+                                className="precio-tachado line-through text-neutral-500 dark:text-neutral-400 text-[10px] sm:text-xs font-medium"
+                                style={{ textDecoration: 'line-through' }}
+                              >
+                                ${originalPrice} {currency}
+                              </span>
+                            )}
+                            <span className="precio-final text-xs sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate">
+                              {saleFormatted}
+                              {!saleHasCurrency && (
+                                <>
+                                  {' '}
+                                  <span className="text-[10px] sm:text-xs font-medium text-stone-600 dark:text-stone-300">
+                                    {currency}
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate">
+                            ${p.price} <span className="text-[10px] sm:text-xs font-medium text-stone-600 dark:text-stone-300">{currency}</span>
+                          </span>
+                        );
+                      })()}
 
                       <div className="flex items-center gap-1 shrink-0">
                         <button
@@ -1914,22 +2336,10 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                     </p>
                   )}
 
-                  {/* AJUSTE 5: Medidas, Materiales, Pedido Mínimo y SKU en UNA SOLA LÍNEA HORIZONTAL */}
-                  {(selectedProduct.sku || selectedProduct.dimensions || selectedProduct.material || (selectedProduct.moq && selectedProduct.moq > 0)) && (
+                  {/* AJUSTE 5: Medidas, Materiales y Pedido Mínimo en UNA SOLA LÍNEA HORIZONTAL */}
+                  {(selectedProduct.dimensions || selectedProduct.material || (selectedProduct.moq && selectedProduct.moq > 0)) && (
                     <div className="p-3 sm:p-3.5 bg-stone-50 dark:bg-stone-800/50 rounded-xl border border-stone-200/80 dark:border-stone-700/80 text-xs sm:text-sm text-stone-700 dark:text-stone-300">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                        {selectedProduct.sku && (
-                          <span className="inline-flex items-center gap-1.5">
-                            <span className="text-base select-none">🏷️</span>
-                            <span className="text-stone-600 dark:text-stone-300 font-medium">SKU:</span>
-                            <span className="font-mono font-semibold text-stone-900 dark:text-stone-100">{selectedProduct.sku}</span>
-                          </span>
-                        )}
-
-                        {selectedProduct.sku && (selectedProduct.dimensions || selectedProduct.material || (selectedProduct.moq && selectedProduct.moq > 0)) && (
-                          <span className="text-stone-300 dark:text-stone-600 hidden sm:inline select-none">|</span>
-                        )}
-
                         {selectedProduct.dimensions && (
                           <span className="inline-flex items-center gap-1.5">
                             <span className="text-base select-none">📐</span>
@@ -1971,12 +2381,46 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                       <span className="text-xs uppercase font-extrabold tracking-wider text-amber-800 dark:text-amber-400 block">
                         Precio FOB
                       </span>
-                      <div className="text-2xl sm:text-3xl font-black text-stone-900 dark:text-stone-50">
-                        ${selectedProduct.price}{' '}
-                        <span className="text-sm font-semibold text-stone-600 dark:text-stone-300">
-                          {selectedProduct.currency || 'USD'}
-                        </span>
-                      </div>
+                      {(() => {
+                        const currency = selectedProduct.currency || 'USD';
+                        const salePrice = String(
+                          selectedProduct.salePrice ?? selectedProduct.oldPrice ?? ''
+                        ).trim();
+                        const hasSale = salePrice !== '';
+                        const originalPrice = String(selectedProduct.price ?? '').trim();
+                        const saleFormatted = salePrice.startsWith('$') ? salePrice : `$${salePrice}`;
+                        const saleHasCurrency = saleFormatted.toUpperCase().endsWith(currency.toUpperCase());
+                        return hasSale ? (
+                          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                            {originalPrice !== '' && (
+                              <span
+                                className="precio-tachado line-through text-neutral-500 dark:text-neutral-400 text-base sm:text-lg font-semibold"
+                                style={{ textDecoration: 'line-through' }}
+                              >
+                                ${originalPrice} {currency}
+                              </span>
+                            )}
+                            <span className="precio-final text-2xl sm:text-3xl font-black text-stone-900 dark:text-stone-50">
+                              {saleFormatted}
+                              {!saleHasCurrency && (
+                                <>
+                                  {' '}
+                                  <span className="text-sm font-semibold text-stone-600 dark:text-stone-300">
+                                    {currency}
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="text-2xl sm:text-3xl font-black text-stone-900 dark:text-stone-50">
+                            ${selectedProduct.price}{' '}
+                            <span className="text-sm font-semibold text-stone-600 dark:text-stone-300">
+                              {currency}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -1992,6 +2436,62 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                       <span>Consultar por WhatsApp</span>
                     </button>
                   </div>
+
+                  {/* SECCIÓN DE ENLACES DE AFILIADOS POR PRODUCTO (Solo si tiene al menos un enlace válido) */}
+                  {(() => {
+                    const validAffiliateLinks = Array.isArray(selectedProduct.affiliateLinks)
+                      ? selectedProduct.affiliateLinks.filter(
+                          (link) =>
+                            link &&
+                            typeof link.url === 'string' &&
+                            /^https?:\/\/.+/i.test(link.url.trim())
+                        )
+                      : [];
+                    if (validAffiliateLinks.length === 0) return null;
+                    return (
+                      <div className="p-4 sm:p-5 rounded-2xl bg-stone-50 dark:bg-stone-800/50 border border-stone-200/80 dark:border-stone-700/80 space-y-3 text-center">
+                        <div>
+                          <h3 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 leading-snug text-center">
+                            ¿Te gusta este diseño?
+                          </h3>
+                          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300 mt-0.5 text-center">
+                            Puedes conseguirlo aquí
+                          </p>
+                        </div>
+
+                        <div className="space-y-2">
+                          {validAffiliateLinks.map((link, idx) => {
+                            const iconSrc =
+                              link.icon && typeof link.icon === 'string'
+                                ? link.icon.trim()
+                                : '';
+                            return (
+                              <a
+                                key={idx}
+                                href={link.url.trim()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-stone-900 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-xl text-xs sm:text-sm font-semibold shadow-2xs transition-all cursor-pointer"
+                              >
+                                {iconSrc ? (
+                                  <img
+                                    src={iconSrc}
+                                    alt=""
+                                    className="w-5 h-5 object-contain shrink-0"
+                                  />
+                                ) : null}
+                                <span>Ver diseño disponible</span>
+                              </a>
+                            );
+                          })}
+                        </div>
+
+                        <p className="text-[11px] text-stone-400 dark:text-stone-400 leading-snug text-center pt-0.5">
+                          Enlaces de afiliado
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   {/* 5. PRODUCTOS RELACIONADOS (AJUSTE 6: sin el enunciado de '3 sugerencias') */}
                   {relatedProducts.length > 0 && (
@@ -2016,12 +2516,44 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                             <p className="text-xs font-semibold text-stone-800 dark:text-stone-200 line-clamp-1 mb-0.5">
                               {rel.name}
                             </p>
-                            <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
-                              ${rel.price}{' '}
-                              <span className="text-[9px] font-medium text-stone-600 dark:text-stone-300">
-                                {rel.currency || 'USD'}
-                              </span>
-                            </p>
+                            {(() => {
+                              const currency = rel.currency || 'USD';
+                              const salePrice = String(rel.salePrice ?? rel.oldPrice ?? '').trim();
+                              const hasSale = salePrice !== '';
+                              const originalPrice = String(rel.price ?? '').trim();
+                              const saleFormatted = salePrice.startsWith('$') ? salePrice : `$${salePrice}`;
+                              const saleHasCurrency = saleFormatted.toUpperCase().endsWith(currency.toUpperCase());
+                              return hasSale ? (
+                                <p className="flex flex-wrap items-baseline gap-x-1 gap-y-0">
+                                  {originalPrice !== '' && (
+                                    <span
+                                      className="precio-tachado line-through text-neutral-500 dark:text-neutral-400 text-[9px] sm:text-[10px] font-medium"
+                                      style={{ textDecoration: 'line-through' }}
+                                    >
+                                      ${originalPrice} {currency}
+                                    </span>
+                                  )}
+                                  <span className="precio-final text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                                    {saleFormatted}
+                                    {!saleHasCurrency && (
+                                      <>
+                                        {' '}
+                                        <span className="text-[9px] font-medium text-stone-600 dark:text-stone-300">
+                                          {currency}
+                                        </span>
+                                      </>
+                                    )}
+                                  </span>
+                                </p>
+                              ) : (
+                                <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                                  ${rel.price}{' '}
+                                  <span className="text-[9px] font-medium text-stone-600 dark:text-stone-300">
+                                    {currency}
+                                  </span>
+                                </p>
+                              );
+                            })()}
                           </div>
                         ))}
                       </div>
@@ -2336,10 +2868,7 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
                 {/* TAREA 2: Opción Salir en el Menú */}
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false);
-                    setShowExitModal(true);
-                  }}
+                  onClick={openExitConfirmModal}
                   className="w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-xl transition-colors text-left cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
@@ -2509,11 +3038,13 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
               <div className="flex items-center gap-2 flex-wrap">
                 {selectedPromo.badge ? (
                   <span className="px-2.5 py-1 bg-amber-100 text-amber-900 rounded-md text-xs font-bold uppercase tracking-wider">
-                    {selectedPromo.badge}
+                    {selectedPromo.badge.toLowerCase().includes('promo') || selectedPromo.badge.toLowerCase().includes('novedad')
+                      ? 'Servicios'
+                      : selectedPromo.badge}
                   </span>
                 ) : (
                   <span className="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-200/60 rounded-md text-xs font-bold uppercase tracking-wider">
-                    Promoción Especial
+                    Servicios
                   </span>
                 )}
               </div>
@@ -2530,7 +3061,9 @@ export function CatalogPreview({ project, customBlocks = [], onOpenAdmin }: Cata
             {/* Contenido scrolleable */}
             <div className="overflow-y-auto py-4 flex-1 space-y-4 pr-1">
               <h2 className="text-xl sm:text-2xl font-bold text-stone-900 leading-snug">
-                {selectedPromo.title}
+                {selectedPromo.title && !selectedPromo.title.toLowerCase().includes('promoc') && !selectedPromo.title.toLowerCase().includes('novedad')
+                  ? selectedPromo.title
+                  : 'Servicios'}
               </h2>
 
               {selectedPromo.image && (

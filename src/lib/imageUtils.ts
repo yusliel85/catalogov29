@@ -11,6 +11,14 @@ export async function compressImageFile(
         resolve('');
         return;
       }
+      const isSvg =
+        file.type === 'image/svg+xml' ||
+        file.name.toLowerCase().endsWith('.svg') ||
+        srcResult.startsWith('data:image/svg+xml');
+      if (isSvg) {
+        resolve(srcResult);
+        return;
+      }
       const img = new Image();
       img.onload = () => {
         try {
@@ -36,11 +44,21 @@ export async function compressImageFile(
             ctx.imageSmoothingQuality = 'high';
 
             const isPng = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
+            const isWebp = file.type === 'image/webp' || file.name.toLowerCase().endsWith('.webp');
             if (isPng) {
               // Ensure transparent background for PNG
               ctx.clearRect(0, 0, width, height);
               ctx.drawImage(img, 0, 0, width, height);
               const compressed = canvas.toDataURL('image/png');
+              if (compressed && compressed.startsWith('data:image/')) {
+                resolve(compressed);
+                return;
+              }
+            } else if (isWebp) {
+              // Preserve transparent background for WebP
+              ctx.clearRect(0, 0, width, height);
+              ctx.drawImage(img, 0, 0, width, height);
+              const compressed = canvas.toDataURL('image/webp', quality);
               if (compressed && compressed.startsWith('data:image/')) {
                 resolve(compressed);
                 return;
